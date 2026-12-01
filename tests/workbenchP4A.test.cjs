@@ -34,7 +34,7 @@ test('incomplete overview never calculates pending ledger funds as zero', () => 
   let pendingCalls = 0
   const context = { exports: {}, require, useWorkbench: () => ({ data: {}, complete: false }), useState: () => [true, () => {}], useEffect: () => {}, useMemo: fn => fn(),
     overviewDay: () => '2026-11-26', summarizeOverviewRefundTotals: () => ({ hasData: false, recordedDays: 0, clients: [] }),
-    summarizePendingRefundFunds: () => { pendingCalls++; return { amount: 0, stores: [] } }, overviewRefundDetailClients: () => [],
+    summarizePendingRefundFunds: () => { pendingCalls++; return { amount: 0, stores: [] } }, overviewRefundDetailClients: () => [], visibleRefundClients: () => [], rankedRefundStores: () => [],
     money: amount => amount == null ? '待核对' : `¥${amount.toFixed(2)}`, changeMoney: () => '待核对', time: () => '',
     RotateCcw: 'icon', Modal: 'modal', StoreGroup: 'group', window: { addEventListener() {}, removeEventListener() {} },
   }

@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx-js-style'
 import type { CollectionRecord, ProfitRecord, Store, WorkbenchData } from '../types/models'
 import { initialCollectionProfit, initialProductProfit, initialStoreProductProfit } from './profitBaselines'
+import { appendSettlementDisplayExtensions } from './settlementDisplayExtensions'
 
 const note = '新记录的初始预估盈亏不扣已发货退款，记录后固定；最新盈亏随导入报表的退款回填更新。其他成本费用沿用原口径；历史初始值保留，未记录的不补算。'
 const format = '#,##0.00;[Red]-#,##0.00'
@@ -165,7 +166,7 @@ export function appendProfitBaselineDisplay(workbook: XLSX.WorkBook, data: Workb
     extend(sheet, 18, 5)
   })
 
-  if (!data.profitBaselines?.length) return
+  if (data.profitBaselines?.length) {
   const baselineRows: Array<Array<string | number>> = [
     ['初始预估盈亏快照'],
     [note],
@@ -182,4 +183,7 @@ export function appendProfitBaselineDisplay(workbook: XLSX.WorkBook, data: Workb
   const baselineSheet = XLSX.utils.aoa_to_sheet(baselineRows)
   baselineSheet['!cols'] = [{ wch: 30 }, ...columns.map(() => ({ wch: 18 }))]
   XLSX.utils.book_append_sheet(workbook, baselineSheet, '初始利润基线')
+  }
+  // All original validations, cells and optional baseline sheet are complete.
+  appendSettlementDisplayExtensions(workbook, data, stores, profits)
 }
