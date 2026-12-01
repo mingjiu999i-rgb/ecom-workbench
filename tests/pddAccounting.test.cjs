@@ -310,8 +310,8 @@ test('all clients export separate overview, product preview and store details wi
   assert.equal(preview.D14.v, 200)
   assert.equal(preview.D7.v, 140)
   assert.equal(workbook.Sheets['总览'].A12.v, '规格销量汇总')
-  assert.equal(workbook.Sheets['总览'].A18.v, '销量待补明细')
-  assert.equal(workbook.Sheets['总览']['!ref'], 'A1:N21') // Keep M and append the display-only today-refund column N.
+  assert(!Object.values(workbook.Sheets['总览']).some(cell => cell?.v === '销量待补明细'))
+  assert.equal(workbook.Sheets['总览']['!ref'], 'A1:N16') // Keep M and append the display-only today-refund column N.
   assert(!Object.values(workbook.Sheets['总览']).some(cell => cell?.v === '产品利润汇总'))
   const other = createSettlementWorkbook(data, { clientId: 'other' })
   assert.deepEqual(other.SheetNames, ['总览', '产品预览', '另一甲方店回款'])
