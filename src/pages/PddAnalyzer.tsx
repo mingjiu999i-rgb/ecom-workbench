@@ -321,7 +321,7 @@ export function PddAnalyzer() {
     <div className="page-heading"><div><span className="eyebrow">订单回款 + 产品利润</span><h1>甲方经营结算</h1><p>一次导入同时更新各店铺回款与跨店产品利润，所有甲方统一导出总览、产品预览和每店独立回款明细。</p></div><div className="heading-actions"><button className="button secondary" onClick={clear}><RotateCcw size={16} />清空本次数据</button><button className="button primary" disabled={!exportClientId || !exportRecordCount} onClick={exportResult}><Download size={16} />导出甲方结算</button></div></div>
     <section className="privacy-strip"><ShieldCheck size={18} /><div><strong>保存汇总与回填索引</strong><span>保存订单号、成交日期、成本金额及售后／流水计算索引，用于历史回填和重复导入去重；不保存原始文件和收件人信息。</span></div></section>
     <div className="store-reset-entry"><span>报表导错店铺？可清空该店全部日期的经营数据后重传，清空前系统自动暂存、支持撤销；结算计算规则不变。</span><Link to={`/store-business-reset${storeId ? `?store=${encodeURIComponent(storeId)}` : ''}`}>单店数据重置</Link></div>
-    <section className="panel pdd-import"><div><label className="field"><span>选择店铺</span><select value={storeId} onChange={event => { const nextStoreId = event.target.value; setStoreId(nextStoreId); setExportClientId(data.stores.find(item => item.id === nextStoreId)?.clientId || ''); clear() }}><option value="">请选择店铺</option>{activeStores.map(item => <option key={item.id} value={item.id}>{data.clients.find(client => client.id === item.clientId)?.name} · {item.name}</option>)}</select></label><p>一次选择同一店铺的订单、退款、资金和推广费文件；首次导入订单后，后续可只补导售后或资金报表，自动回填原订单日期；历史推广费保留，重叠报表自动去重。</p></div><button className="button primary" disabled={busy || !storeId} onClick={() => inputRef.current?.click()}><Upload size={16} />{busy ? '正在解析…' : '选择报表并计算'}</button><input ref={inputRef} hidden type="file" multiple accept=".csv,.xls,.xlsx,.zip" onChange={event => event.target.files && void importFiles(event.target.files)} /></section>
+    <section className="panel pdd-import"><div><StoreSortControl stores={activeStores} clients={data.clients} value={storeId} onChange={event => { const nextStoreId = event.target.value; setStoreId(nextStoreId); setExportClientId(data.stores.find(item => item.id === nextStoreId)?.clientId || ''); clear() }} /><p>一次选择同一店铺的订单、退款、资金和推广费文件；首次导入订单后，后续可只补导售后或资金报表，自动回填原订单日期；历史推广费保留，重叠报表自动去重。</p></div><button className="button primary" disabled={busy || !storeId} onClick={() => inputRef.current?.click()}><Upload size={16} />{busy ? '正在解析…' : '选择报表并计算'}</button><input ref={inputRef} hidden type="file" multiple accept=".csv,.xls,.xlsx,.zip" onChange={event => event.target.files && void importFiles(event.target.files)} /></section>
     {linkSalesWarning && <div className="pdd-message warning" role="alert">{linkSalesWarning}</div>}
     {importReady && linkSalesBatch.length > 0 && <div className="pdd-message"><span>已额外记录本次订单的商品 ID；不扣退款的链接利润请到 <Link to="/link-profit">商品 ID 盈亏</Link> 填写每日推广费。</span></div>}
     <div className="pdd-message"><div><strong>初始预估盈亏与最新盈亏</strong><p>新记录的初始预估盈亏不扣已发货退款，记录后固定；最新盈亏随导入报表的退款回填更新。其他成本费用沿用原口径，导出报表与页面一致。历史初始值保留，未记录的不补算。</p></div></div>
@@ -366,6 +366,8 @@ export function PddAnalyzer() {
   </div>
 }
 
+// Keep this display-only import outside the protected parsing and accounting prefix.
+import { StoreSortControl } from '../components/StoreSortControl'
 
 function combine(days: Summary[]): Summary | null {
   if (!days.length) return null

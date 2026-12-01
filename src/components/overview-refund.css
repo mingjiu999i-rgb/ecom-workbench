@@ -15,4 +15,14 @@
 .overview-refund-equation strong { display: block; margin-top: 7px; color: #263754; font-size: 20px; font-variant-numeric: tabular-nums; }
 .overview-refund-client { background: #f6f8fc; font-weight: 650; }
 .overview-refund-table tfoot { background: #f2f6ff; font-weight: 650; }
+.overview-refund-view-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin: 10px 0 14px; color: #66758c; font-size: 12px; }
+.overview-refund-view-controls label:first-child { display: flex; align-items: center; gap: 7px; }
+.overview-refund-view-controls select { min-width: 220px; }
+.overview-refund-check { display: flex; align-items: center; gap: 6px; }
+.overview-refund-added { color: #b4233b; font-weight: 700; font-variant-numeric: tabular-nums; }
+.overview-refund-store .text-button { text-align: left; }
+.overview-refund-store { cursor: pointer; }
+.overview-refund-expanded > td { background: #f9fbfe; padding: 10px 12px; }
+.overview-refund-expanded table { width: 100%; }
+.overview-refund-expanded p { margin: 0; color: #718096; font-size: 12px; }
 @media (max-width: 600px) { .overview-refund-equation { flex-wrap: wrap; gap: 12px; } .overview-refund-equation > div { flex-basis: 80%; } }
