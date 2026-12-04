@@ -18,10 +18,9 @@ import {
 } from '../utils/storeSnapshot'
 import './store-snapshot.css'
 
-const fmtMoney = (value: number | null) => value == null ? '—' : `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
-const fmtMoneyExact = (value: number | null) => value == null ? '—' : `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const fmtMoney = (value: number | null) => value == null ? '—' : `${value < 0 ? '-¥' : '¥'}${Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+const fmtMoneyExact = (value: number | null) => value == null ? '—' : `${value < 0 ? '-¥' : '¥'}${Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const fmtPct = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(2)}%`
-const fmtCompletion = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(1)}%`
 
 function readStoreOrder(): StoreOrderPreference {
   try { return parseStoreOrder(window.localStorage.getItem(storeOrderKey)) }
@@ -29,17 +28,21 @@ function readStoreOrder(): StoreOrderPreference {
 }
 
 function moneyDeltaText(delta: SnapshotMoneyDelta): string {
-  if (delta.ratio == null) return '环比 —'
-  const arrow = Math.abs(delta.ratio) < 0.0005 ? '→' : delta.diff! > 0 ? '▲' : '▼'
-  const sign = delta.diff! > 0 ? '+' : ''
-  return `${arrow} ${sign}${(delta.ratio * 100).toFixed(1)}%`
+  if (delta.diff == null) return '环比 —'
+  if (delta.ratio != null) {
+    const arrow = Math.abs(delta.ratio) < 0.0005 ? '→' : delta.diff > 0 ? '▲' : '▼'
+    const sign = delta.diff > 0 ? '+' : ''
+    return `${arrow} ${sign}${(delta.ratio * 100).toFixed(1)}%`
+  }
+  const arrow = Math.abs(delta.diff) < 0.005 ? '→' : delta.diff > 0 ? '▲' : '▼'
+  const sign = delta.diff > 0 ? '+' : ''
+  return `${arrow} ${sign}${fmtMoney(delta.diff)}`
 }
 
 function moneyDeltaTitle(delta: SnapshotMoneyDelta, compareLabel: string): string {
   if (delta.previous == null) return compareLabel ? `${compareLabel} 暂无已保存数据` : '上期暂无已保存数据'
   const prefix = delta.previousAveragedDays ? `${compareLabel}（按 ${delta.previousAveragedDays} 天均值）` : (compareLabel || '上期')
   if (delta.current == null) return `${prefix} ${fmtMoneyExact(delta.previous)}`
-  if (delta.previous === 0) return `${prefix}金额为 ¥0.00，不计算百分比环比`
   const sign = delta.diff! >= 0 ? '+' : ''
   return `${prefix} ${fmtMoneyExact(delta.previous)} → 本期 ${fmtMoneyExact(delta.current)}（${sign}${fmtMoneyExact(delta.diff)}）`
 }
@@ -57,8 +60,14 @@ function rateDeltaTitle(delta: SnapshotRateDelta, compareLabel: string): string 
   return `${compareLabel || '上期'} ${fmtPct(delta.previous)} → 本期 ${fmtPct(delta.current)}（${sign}${delta.diffPp!.toFixed(2)} 个百分点）`
 }
 
-function storeTags(row: StoreSnapshotRow, mode: SnapshotMode, initialStatus: 'loading' | 'ready' | 'error') {
-  const tags: Array<{ text: string; tone: 'warn' | 'danger' | 'muted' }> = []
+function missingBaselineReason(dates: string[]): string {
+  if (!dates.length) return ''
+  if (dates.length <= 2) return `缺 ${dates.map(d => d.slice(5)).join('、')} 初始基线`
+  return `${dates.length} 天未记录初始基线`
+}
+
+function storeTags(row: StoreSnapshotRow, mode: SnapshotMode) {
+  const tags: Array<{ text: string; tone: 'warn' | 'muted' }> = []
   if (row.store.storeStatus === '暂停') tags.push({ text: '暂停', tone: 'muted' })
   if (!row.current.hasData) {
     if (mode === 'day' && row.current.start) tags.push({ text: `${row.current.start.slice(5)} 未导入`, tone: 'warn' })
@@ -69,11 +78,6 @@ function storeTags(row: StoreSnapshotRow, mode: SnapshotMode, initialStatus: 'lo
     tags.push({ text: `${row.current.savedCollectionDays}/${row.current.spanDays}天${missingHint}`, tone: 'warn' })
   }
   if (row.current.missingCostDays > 0) tags.push({ text: `待补成本 ${row.current.missingCostDays} 天`, tone: 'warn' })
-  if (row.current.legacyRefund) tags.push({ text: '含旧退款口径', tone: 'warn' })
-  if (row.deltas.refundRate.diffPp != null && row.deltas.refundRate.diffPp >= 2) tags.push({ text: '退款率升高', tone: 'danger' })
-  if (initialStatus === 'ready' && row.current.initialMissingCount > 0 && row.current.initialMargin == null) {
-    tags.push({ text: '含未记录初始基线', tone: 'muted' })
-  }
   return tags
 }
 
@@ -127,7 +131,7 @@ export function RefundReview() {
     <div className="page-heading snapshot-heading">
       <div>
         <h1>店铺数据速览</h1>
-        <p>只读汇总经营结算已保存数据，各店铺独立与自身上一周期对比；缺天或未记录初始基线不补零、不推算。</p>
+        <p>聚焦各店铺近期前端卖货与初始盈利，每家店独立对比自身上一周期（退款复盘请在「总览」退款明细查看）。</p>
       </div>
       <div className="snapshot-heading-actions">
         <button type="button" className="text-button" onClick={() => setShowFormula(current => !current)}>
@@ -143,16 +147,13 @@ export function RefundReview() {
 
     {showFormula && <section className="panel snapshot-formula" aria-label="指标计算口径说明">
       <div className="snapshot-formula-head">
-        <strong>指标计算口径（只读经营结算已保存结果）</strong>
+        <strong>前端经营指标口径（只读经营结算已保存数据）</strong>
         <button type="button" className="text-button" onClick={() => setShowFormula(false)}>收起</button>
       </div>
       <div className="snapshot-formula-grid">
-        <div className="snapshot-formula-item"><strong>销售额（订单成交额）</strong>本期已保存订单成交额（退款前）合计。</div>
-        <div className="snapshot-formula-item"><strong>初始毛利率（甲方盈利口径）</strong>已锁定初始甲方预估盈利（扣商品成本 + 推广费 + 运营费）÷ 订单成交额。</div>
-        <div className="snapshot-formula-item"><strong>退货扣款 &amp; 退款率</strong>按原订单成交日回填的已发货退款；退款率 = 已发货退款 ÷ 订单成交额。</div>
-        <div className="snapshot-formula-item"><strong>最新毛利率（甲方盈利口径）</strong>已保存最新甲方盈利（扣商品成本 + 推广费 + 运营费）÷ 有效订单销售额。</div>
-        <div className="snapshot-formula-item"><strong>较初始折损</strong>最新毛利率 − 初始毛利率（百分点 pp），仅当两者均有完整记录时展示。</div>
-        <div className="snapshot-formula-item"><strong>回款完成率</strong>已入账订单数 ÷ 应入账订单数；接近或达到 100% 说明结算基本完整，对应退款率更接近最终值。</div>
+        <div className="snapshot-formula-item"><strong>订单成交额</strong>本期已保存原订单成交额合计（退款前，不扣已发货退款）。</div>
+        <div className="snapshot-formula-item"><strong>初始预估盈利</strong>首次完整导入锁定的甲方预估盈利（已扣商品成本 + 推广费 + 运营费，不含后续已发货退款）。</div>
+        <div className="snapshot-formula-item"><strong>初始毛利率</strong>初始预估盈利 ÷ 订单成交额；未记录初始基线的日期不以最新值或零替代。</div>
       </div>
     </section>}
 
@@ -184,18 +185,18 @@ export function RefundReview() {
 
     <section className="panel snapshot-filters" aria-label="筛选与排序">
       <div className="snapshot-filter-group">
-        <label>甲方
+        <label><span>甲方</span>
           <select aria-label="按甲方筛选" value={clientId} onChange={event => setClientId(event.target.value)}>
             <option value="">全部甲方</option>
             {data.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
           </select>
         </label>
-        <label>排序
+        <label><span>排序</span>
           <select aria-label="店铺排序" value={sortBy} onChange={event => setSortBy(event.target.value as SnapshotSortBy)}>
             <option value="default">工作台默认顺序</option>
-            <option value="sales_desc">销售额从高到低</option>
-            <option value="refundRate_desc">退款率从高到低</option>
-            <option value="latestMargin_asc">最新毛利率从低到高</option>
+            <option value="sales_desc">订单成交额从高到低</option>
+            <option value="initialProfit_desc">初始预估盈利从高到低</option>
+            <option value="initialMargin_asc">初始毛利率从低到高</option>
           </select>
         </label>
       </div>
@@ -217,15 +218,18 @@ export function RefundReview() {
       : !snapshot.rows.length ? <section className="panel snapshot-empty-page"><strong>当前筛选条件下暂无店铺</strong><span>可在基础资料添加店铺，或勾选“显示暂停店铺”查看。</span></section>
       : <div className="snapshot-list">
         {snapshot.rows.map(row => {
-          const tags = storeTags(row, mode, initial.status)
+          const tags = storeTags(row, mode)
           const rangeLabel = formatShortRange(row.current.start, row.current.end)
-          const initialText = initial.status === 'loading' ? '读取中…'
+          const baselineReason = missingBaselineReason(row.current.initialMissingDates)
+
+          const initialProfitText = initial.status === 'loading' ? '读取中…'
+            : initial.status === 'error' ? '读取失败'
+              : row.current.initialProfit == null ? '未记录' : fmtMoney(row.current.initialProfit)
+          const initialMarginText = initial.status === 'loading' ? '读取中…'
             : initial.status === 'error' ? '读取失败'
               : row.current.initialMargin == null ? '未记录' : fmtPct(row.current.initialMargin)
-          const initialMuted = initial.status !== 'ready' || row.current.initialMargin == null
-          const latestText = row.current.latestMargin == null ? (row.current.latestProfitIssue ? '待补全' : '—') : fmtPct(row.current.latestMargin)
-          const latestMuted = row.current.latestMargin == null
-          const highRefund = row.current.refundRate != null && row.current.refundRate >= 0.1
+          const initialMuted = initial.status !== 'ready' || row.current.initialProfit == null
+          const initialNegative = initial.status === 'ready' && row.current.initialProfit != null && row.current.initialProfit < 0
 
           if (!row.current.hasData) {
             return <article key={row.store.id} className="panel snapshot-card is-empty">
@@ -235,7 +239,7 @@ export function RefundReview() {
                   <span className="snapshot-client-chip">{row.clientName}</span>
                   {tags.map(tag => <span key={tag.text} className={`snapshot-tag tone-${tag.tone}`}>{tag.text}</span>)}
                 </div>
-                <button type="button" className="text-button" onClick={() => openSettlement(row.store.id, row.current.start, row.current.end)}>
+                <button type="button" className="text-button snapshot-link-btn" onClick={() => openSettlement(row.store.id, row.current.start, row.current.end)}>
                   前往经营结算 <ArrowRight size={14} />
                 </button>
               </div>
@@ -257,65 +261,41 @@ export function RefundReview() {
                 {rangeLabel && <span className="snapshot-range">{rangeLabel}{row.compareLabel ? ` 对比 ${row.compareLabel}` : ''}</span>}
                 {tags.map(tag => <span key={tag.text} className={`snapshot-tag tone-${tag.tone}`}>{tag.text}</span>)}
               </div>
-              <button type="button" className="text-button" aria-label={`查看${row.store.name}经营结算`} onClick={() => openSettlement(row.store.id, row.current.start, row.current.end)}>
+              <button type="button" className="text-button snapshot-link-btn" aria-label={`查看${row.store.name}经营结算`} onClick={() => openSettlement(row.store.id, row.current.start, row.current.end)}>
                 查看结算 <ArrowRight size={14} />
               </button>
             </div>
 
             <div className="snapshot-metrics">
               <div className="snapshot-metric" title={moneyDeltaTitle(row.deltas.sales, row.compareLabel)}>
-                <div className="snapshot-metric-label">销售额</div>
+                <div className="snapshot-metric-label">订单成交额</div>
                 <div className="snapshot-metric-value">{fmtMoney(row.current.originalSales)}</div>
                 <div className="snapshot-metric-foot">
                   <span className={`snapshot-delta tone-${row.deltas.sales.tone}`}>{moneyDeltaText(row.deltas.sales)}</span>
                 </div>
               </div>
 
-              <div className="snapshot-metric" title={initial.status === 'ready' ? (row.current.initialMargin == null ? '所选日期包含未记录的初始预估盈亏，不以最新值或零替代' : rateDeltaTitle(row.deltas.initialMargin, row.compareLabel)) : '正在读取初始预估盈亏记录'}>
+              <div className="snapshot-metric" title={initial.status === 'ready' ? (row.current.initialProfit == null ? (baselineReason || '所选日期包含未记录的初始预估盈亏') : moneyDeltaTitle(row.deltas.initialProfit, row.compareLabel)) : '正在读取初始预估盈亏记录'}>
+                <div className="snapshot-metric-label">初始预估盈利</div>
+                <div className={`snapshot-metric-value ${initialMuted ? 'is-muted' : initialNegative ? 'is-danger' : ''}`}>{initialProfitText}</div>
+                <div className="snapshot-metric-foot">
+                  {initial.status === 'ready' && row.current.initialProfit == null && baselineReason
+                    ? <span className="snapshot-hint">{baselineReason}</span>
+                    : <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialProfit.tone : 'neutral'}`}>
+                        {initial.status === 'ready' ? moneyDeltaText(row.deltas.initialProfit) : '环比 —'}
+                      </span>}
+                </div>
+              </div>
+
+              <div className="snapshot-metric" title={initial.status === 'ready' ? (row.current.initialMargin == null ? (baselineReason || '所选日期包含未记录的初始预估盈亏，不以最新值或零替代') : rateDeltaTitle(row.deltas.initialMargin, row.compareLabel)) : '正在读取初始预估盈亏记录'}>
                 <div className="snapshot-metric-label">初始毛利率</div>
-                <div className={`snapshot-metric-value ${initialMuted ? 'is-muted' : ''}`}>{initialText}</div>
+                <div className={`snapshot-metric-value ${initialMuted ? 'is-muted' : initialNegative ? 'is-danger' : ''}`}>{initialMarginText}</div>
                 <div className="snapshot-metric-foot">
-                  <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialMargin.tone : 'neutral'}`}>
-                    {initial.status === 'ready' ? rateDeltaText(row.deltas.initialMargin) : '环比 —'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="snapshot-metric" title={row.current.legacyRefund ? '包含旧版退款口径，不推算为原订单成交日退款' : moneyDeltaTitle(row.deltas.shippedRefund, row.compareLabel)}>
-                <div className="snapshot-metric-label">退货扣款</div>
-                <div className={`snapshot-metric-value ${row.current.shippedRefund == null ? 'is-muted' : ''}`}>{row.current.shippedRefund == null ? '待核对' : fmtMoney(row.current.shippedRefund)}</div>
-                <div className="snapshot-metric-foot">
-                  <span className={`snapshot-delta tone-${row.deltas.shippedRefund.tone}`}>{moneyDeltaText(row.deltas.shippedRefund)}</span>
-                </div>
-              </div>
-
-              <div className="snapshot-metric" title={row.current.legacyRefund ? '包含旧版退款口径，需补导完整报表后核对退款率' : rateDeltaTitle(row.deltas.refundRate, row.compareLabel)}>
-                <div className="snapshot-metric-label">退款率</div>
-                <div className={`snapshot-metric-value ${row.current.refundRate == null ? 'is-muted' : highRefund ? 'is-danger' : ''}`}>{row.current.refundRate == null ? (row.current.legacyRefund ? '待核对' : '—') : fmtPct(row.current.refundRate)}</div>
-                <div className="snapshot-metric-foot">
-                  <span className={`snapshot-delta tone-${row.deltas.refundRate.tone}`}>{rateDeltaText(row.deltas.refundRate)}</span>
-                </div>
-              </div>
-
-              <div className="snapshot-metric" title={row.current.latestProfitIssue ? `无法计算最新毛利率：${row.current.latestProfitIssue}` : rateDeltaTitle(row.deltas.latestMargin, row.compareLabel)}>
-                <div className="snapshot-metric-label">最新毛利率</div>
-                <div className={`snapshot-metric-value ${latestMuted ? 'is-muted' : ''}`}>{latestText}</div>
-                <div className="snapshot-metric-foot">
-                  <span className={`snapshot-delta tone-${row.deltas.latestMargin.tone}`}>{rateDeltaText(row.deltas.latestMargin)}</span>
-                  {initial.status === 'ready' && row.current.marginErosionPp != null && (
-                    <span className="snapshot-erosion" title="最新毛利率 − 初始毛利率">较初始 {row.current.marginErosionPp > 0 ? '+' : ''}{row.current.marginErosionPp.toFixed(2)}pp</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="snapshot-metric" title={row.current.completionRate != null ? `已入账 ${row.current.settledOrders} 单 / 应入账 ${row.current.eligibleOrders} 单${row.current.mature ? ' · 已全部回款' : ''}；${rateDeltaTitle(row.deltas.completionRate, row.compareLabel)}` : row.current.eligibleOrders == null ? '缺少已保存的入账订单统计' : '应入账订单数为零，不计算回款完成率'}>
-                <div className="snapshot-metric-label">回款完成率</div>
-                <div className={`snapshot-metric-value ${row.current.completionRate == null ? 'is-muted' : (row.current.mature || row.current.completionRate >= 0.98) ? 'is-good' : ''}`}>{fmtCompletion(row.current.completionRate)}</div>
-                <div className="snapshot-metric-foot">
-                  <span className={`snapshot-delta tone-${row.deltas.completionRate.tone}`}>{rateDeltaText(row.deltas.completionRate)}</span>
-                  {row.current.completionRate != null && (
-                    <span className="snapshot-erosion">{row.current.mature ? '已完成' : `${row.current.settledOrders}/${row.current.eligibleOrders}单`}</span>
-                  )}
+                  {initial.status === 'ready' && row.current.initialMargin == null && baselineReason
+                    ? <span className="snapshot-hint">{baselineReason}</span>
+                    : <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialMargin.tone : 'neutral'}`}>
+                        {initial.status === 'ready' ? rateDeltaText(row.deltas.initialMargin) : '环比 —'}
+                      </span>}
                 </div>
               </div>
             </div>

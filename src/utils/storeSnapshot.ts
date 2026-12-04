@@ -1,11 +1,11 @@
 import type { CollectionRecord, ProfitRecord, Store, WorkbenchData } from '../types/models'
-import { roundMoney, shiftDate, summarizePerformance, validDate } from './performanceSummary'
+import { roundMoney, shiftDate, validDate } from './performanceSummary'
 import { initialStoreProductProfit } from './profitBaselines'
 import { sortStores, type StoreOrderPreference } from './storeOrder'
 
 export type SnapshotMode = '7d' | '14d' | 'day' | 'custom'
 export type SingleDayCompare = 'prev_day' | 'prev_7d_avg'
-export type SnapshotSortBy = 'default' | 'sales_desc' | 'refundRate_desc' | 'latestMargin_asc'
+export type SnapshotSortBy = 'default' | 'sales_desc' | 'initialProfit_desc' | 'initialMargin_asc'
 
 export interface StoreSnapshotOptions {
   mode: SnapshotMode
@@ -28,22 +28,10 @@ export interface SnapshotPeriodMetrics {
   missingDates: string[]
   hasData: boolean
   originalSales: number | null
-  effectiveSales: number | null
-  shippedRefund: number | null
-  refundRate: number | null
   initialProfit: number | null
   initialMargin: number | null
-  latestProfit: number | null
-  latestMargin: number | null
-  marginErosionPp: number | null
-  eligibleOrders: number | null
-  settledOrders: number | null
-  completionRate: number | null
-  mature: boolean
-  legacyRefund: boolean
+  initialMissingDates: string[]
   missingCostDays: number
-  latestProfitIssue: string | null
-  initialMissingCount: number
 }
 
 export interface SnapshotMoneyDelta {
@@ -72,11 +60,8 @@ export interface StoreSnapshotRow {
   previous: SnapshotPeriodMetrics | null
   deltas: {
     sales: SnapshotMoneyDelta
+    initialProfit: SnapshotMoneyDelta
     initialMargin: SnapshotRateDelta
-    shippedRefund: SnapshotMoneyDelta
-    refundRate: SnapshotRateDelta
-    latestMargin: SnapshotRateDelta
-    completionRate: SnapshotRateDelta
   }
 }
 
@@ -99,11 +84,8 @@ function listDatesInRange(start: string, end: string, maxDays = 62): string[] {
 function emptyPeriod(start = '', end = '', spanDays = 0): SnapshotPeriodMetrics {
   return {
     start, end, spanDays, savedDays: 0, savedCollectionDays: 0, missingDates: [], hasData: false,
-    originalSales: null, effectiveSales: null, shippedRefund: null, refundRate: null,
-    initialProfit: null, initialMargin: null, latestProfit: null, latestMargin: null,
-    marginErosionPp: null, eligibleOrders: null, settledOrders: null, completionRate: null, mature: false,
-    legacyRefund: false, missingCostDays: 0, latestProfitIssue: null,
-    initialMissingCount: 0,
+    originalSales: null, initialProfit: null, initialMargin: null,
+    initialMissingDates: [], missingCostDays: 0,
   }
 }
 
@@ -120,48 +102,19 @@ export function summarizeStorePeriod(data: WorkbenchData, storeId: string, start
   const expectedDates = listDatesInRange(start, end, 62)
   const missingDates = expectedDates.length ? expectedDates.filter(date => !collectionDates.has(date)) : []
 
-  const summary = summarizePerformance(data, start, end, new Set([storeId]))
   const originalSales = collections.length ? sum(collections, row => row.originalSales) : null
 
-  const legacyRefund = collections.some(row => row.orderShippedRefund == null && row.refundBasis === 'refund_completed_at')
-  const shippedRefund = collections.length && !legacyRefund
-    ? sum(collections, row => row.orderShippedRefund ?? row.shippedRefund)
-    : null
-  const refundRate = shippedRefund != null && originalSales != null && originalSales > 0
-    ? shippedRefund / originalSales
-    : null
-
   const scopes = [...savedDateSet].sort().map(date => ({ storeId, date }))
-  const baselineDates = new Set((data.profitBaselines || []).filter(row => row.storeId === storeId && row.products.length > 0 && row.products.every(item => Number.isFinite(item.estimatedProfit))).map(row => row.date))
-  const initialMissingCount = scopes.filter(scope => !baselineDates.has(scope.date)).length
+  const baselineDates = new Set(
+    (data.profitBaselines || [])
+      .filter(row => row.storeId === storeId && row.products.length > 0 && row.products.every(item => Number.isFinite(item.estimatedProfit)))
+      .map(row => row.date),
+  )
+  const initialMissingDates = scopes.filter(scope => !baselineDates.has(scope.date)).map(scope => scope.date)
   const initialProfit = initialStoreProductProfit(data, scopes)
   const initialMargin = initialProfit != null && originalSales != null && originalSales > 0
     ? initialProfit / originalSales
     : null
-
-  const missingAmounts = products.some(row => ![row.estimatedProfit, row.operationFee, row.amount, row.cost, row.promotion].every(Number.isFinite))
-  const profitIssues = summary.issues.filter(issue => issue.kind === 'cost' || issue.kind === 'profit')
-  const missingPromotion = collections.some(row => 'promotionFeeKnown' in row && (row as { promotionFeeKnown?: boolean }).promotionFeeKnown === false)
-  const latestProfitIssue = !products.length ? '暂无已保存产品利润'
-    : missingAmounts ? '缺少已保存的预估利润或费用金额'
-      : missingPromotion ? '缺少原成交日推广费'
-        : profitIssues.length ? [...new Set(profitIssues.map(issue => issue.message))].join('；') : null
-
-  const latestProfit = latestProfitIssue ? null : sum(products, row => row.estimatedProfit)
-  const effectiveSales = products.length ? sum(products, row => row.amount) : null
-  const latestMargin = latestProfit != null && effectiveSales != null && effectiveSales > 0
-    ? latestProfit / effectiveSales
-    : null
-  const marginErosionPp = initialMargin != null && latestMargin != null
-    ? roundMoney((latestMargin - initialMargin) * 100)
-    : null
-  const hasOrderCounts = collections.length > 0 && collections.every(row => Number.isFinite(row.eligibleOrders) && Number.isFinite(row.settledOrders))
-  const eligibleOrders = hasOrderCounts ? collections.reduce((total, row) => total + row.eligibleOrders, 0) : null
-  const settledOrders = hasOrderCounts ? collections.reduce((total, row) => total + row.settledOrders, 0) : null
-  const completionRate = eligibleOrders != null && eligibleOrders > 0 && settledOrders != null
-    ? settledOrders / eligibleOrders
-    : null
-  const mature = eligibleOrders != null && eligibleOrders > 0 && settledOrders != null && settledOrders >= eligibleOrders
   const missingCostDays = collections.filter(row => row.missingCostOrders > 0 || row.productCost == null).length
 
   return {
@@ -171,26 +124,14 @@ export function summarizeStorePeriod(data: WorkbenchData, storeId: string, start
     missingDates,
     hasData,
     originalSales,
-    effectiveSales,
-    shippedRefund,
-    refundRate,
     initialProfit,
     initialMargin,
-    latestProfit,
-    latestMargin,
-    marginErosionPp,
-    eligibleOrders,
-    settledOrders,
-    completionRate,
-    mature,
-    legacyRefund,
+    initialMissingDates,
     missingCostDays,
-    latestProfitIssue,
-    initialMissingCount,
   }
 }
 
-function moneyDelta(current: number | null, previousTotal: number | null, inverse: boolean, averageDays: number | null): SnapshotMoneyDelta {
+function moneyDelta(current: number | null, previousTotal: number | null, averageDays: number | null): SnapshotMoneyDelta {
   const previous = previousTotal != null && averageDays != null && averageDays > 0
     ? roundMoney(previousTotal / averageDays)
     : previousTotal
@@ -198,20 +139,21 @@ function moneyDelta(current: number | null, previousTotal: number | null, invers
     return { current, previous, diff: null, ratio: null, tone: 'neutral', previousAveragedDays: averageDays }
   }
   const diff = roundMoney(current - previous)
-  if (previous === 0) {
-    return { current, previous, diff, ratio: null, tone: 'neutral', previousAveragedDays: averageDays }
+  const tone = Math.abs(diff) < 0.005 ? 'neutral' : diff > 0 ? 'good' : 'bad'
+  if (previous <= 0) {
+    // When previous profit is zero or negative, percentage ratio is misleading; keep diff & tone only.
+    return { current, previous, diff, ratio: null, tone, previousAveragedDays: averageDays }
   }
   const ratio = diff / previous
-  const tone = Math.abs(ratio) < 0.0005 ? 'neutral' : (inverse ? diff < 0 : diff > 0) ? 'good' : 'bad'
-  return { current, previous, diff, ratio, tone, previousAveragedDays: averageDays }
+  return { current, previous, diff, ratio, tone: Math.abs(ratio) < 0.0005 ? 'neutral' : tone, previousAveragedDays: averageDays }
 }
 
-function rateDelta(current: number | null, previous: number | null, inverse: boolean): SnapshotRateDelta {
+function rateDelta(current: number | null, previous: number | null): SnapshotRateDelta {
   if (current == null || previous == null) {
     return { current, previous, diffPp: null, tone: 'neutral' }
   }
   const diffPp = roundMoney((current - previous) * 100)
-  const tone = Math.abs(diffPp) < 0.005 ? 'neutral' : (inverse ? diffPp < 0 : diffPp > 0) ? 'good' : 'bad'
+  const tone = Math.abs(diffPp) < 0.005 ? 'neutral' : diffPp > 0 ? 'good' : 'bad'
   return { current, previous, diffPp, tone }
 }
 
@@ -318,22 +260,19 @@ export function buildStoreSnapshots(data: WorkbenchData, options: StoreSnapshotO
       current,
       previous,
       deltas: {
-        sales: moneyDelta(current.originalSales, previous?.originalSales ?? null, false, avgDays),
-        initialMargin: rateDelta(current.initialMargin, previous?.initialMargin ?? null, false),
-        shippedRefund: moneyDelta(current.shippedRefund, previous?.shippedRefund ?? null, true, avgDays),
-        refundRate: rateDelta(current.refundRate, previous?.refundRate ?? null, true),
-        latestMargin: rateDelta(current.latestMargin, previous?.latestMargin ?? null, false),
-        completionRate: rateDelta(current.completionRate, previous?.completionRate ?? null, false),
+        sales: moneyDelta(current.originalSales, previous?.originalSales ?? null, avgDays),
+        initialProfit: moneyDelta(current.initialProfit, previous?.initialProfit ?? null, avgDays),
+        initialMargin: rateDelta(current.initialMargin, previous?.initialMargin ?? null),
       },
     }
   })
 
   if (options.sortBy === 'sales_desc') {
     rows.sort((a, b) => (b.current.originalSales ?? -Infinity) - (a.current.originalSales ?? -Infinity))
-  } else if (options.sortBy === 'refundRate_desc') {
-    rows.sort((a, b) => (b.current.refundRate ?? -Infinity) - (a.current.refundRate ?? -Infinity))
-  } else if (options.sortBy === 'latestMargin_asc') {
-    rows.sort((a, b) => (a.current.latestMargin ?? Infinity) - (b.current.latestMargin ?? Infinity))
+  } else if (options.sortBy === 'initialProfit_desc') {
+    rows.sort((a, b) => (b.current.initialProfit ?? -Infinity) - (a.current.initialProfit ?? -Infinity))
+  } else if (options.sortBy === 'initialMargin_asc') {
+    rows.sort((a, b) => (a.current.initialMargin ?? Infinity) - (b.current.initialMargin ?? Infinity))
   }
 
   return { validRange: true, latestGlobalDate, rows }
