@@ -1,6 +1,7 @@
 .snapshot-page { display: grid; gap: 16px; }
 .snapshot-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 4px; }
 .snapshot-heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.snapshot-formula-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; }
 .snapshot-period-tabs { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 10px; background: #f1f4f9; }
 .snapshot-period-tabs button { min-height: 32px; padding: 6px 12px; border: 0; border-radius: 7px; background: transparent; color: #67768e; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .snapshot-period-tabs button:hover { color: #2b3e5c; }
@@ -14,8 +15,9 @@
 
 .snapshot-subbar { padding: 13px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; color: #67768e; }
 .snapshot-day-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.snapshot-day-nav input[type="date"], .snapshot-custom-dates input[type="date"] { min-height: 34px; padding: 0 10px; }
-.snapshot-day-btn { min-height: 34px; padding: 0 11px; border: 1px solid #dfe5ef; border-radius: 8px; background: #fff; color: #475771; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.snapshot-day-nav > span, .snapshot-day-compare > span { white-space: nowrap; flex-shrink: 0; }
+.snapshot-day-nav input[type="date"], .snapshot-custom-dates input[type="date"] { width: auto; min-width: 142px; min-height: 34px; padding: 0 10px; }
+.snapshot-day-btn { min-height: 34px; padding: 0 11px; border: 1px solid #dfe5ef; border-radius: 8px; background: #fff; color: #475771; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .snapshot-day-btn:hover:not(:disabled) { border-color: #c2cfe5; background: #f7f9fe; color: #2c4ec4; }
 .snapshot-day-compare { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .snapshot-custom-dates { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -60,6 +62,7 @@
 .snapshot-delta.tone-good { color: #27876b; }
 .snapshot-delta.tone-bad { color: #cc536f; }
 .snapshot-delta.tone-neutral { color: #8794a8; font-weight: 500; }
+.snapshot-prev { color: #8794a8; font-size: 11px; font-weight: 500; white-space: nowrap; }
 .snapshot-hint { color: #9a6518; font-size: 11px; }
 
 .snapshot-empty-page { padding: 48px 24px; text-align: center; color: #74829a; font-size: 13px; display: grid; gap: 10px; justify-items: center; }

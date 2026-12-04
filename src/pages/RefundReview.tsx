@@ -134,8 +134,8 @@ export function RefundReview() {
         <p>聚焦各店铺近期前端卖货与初始盈利，每家店独立对比自身上一周期（退款复盘请在「总览」退款明细查看）。</p>
       </div>
       <div className="snapshot-heading-actions">
-        <button type="button" className="text-button" onClick={() => setShowFormula(current => !current)}>
-          <Info size={14} />{showFormula ? '收起口径' : '计算口径'}
+        <button type="button" className="text-button snapshot-formula-btn" onClick={() => setShowFormula(current => !current)}>
+          <Info size={14} /><span>{showFormula ? '收起口径' : '计算口径'}</span>
         </button>
         <div className="snapshot-period-tabs" role="group" aria-label="统计周期">
           {([['7d', '各店近 7 天'], ['14d', '各店近 14 天'], ['day', '单日'], ['custom', '自定义区间']] as const).map(([value, label]) => (
@@ -221,6 +221,7 @@ export function RefundReview() {
           const tags = storeTags(row, mode)
           const rangeLabel = formatShortRange(row.current.start, row.current.end)
           const baselineReason = missingBaselineReason(row.current.initialMissingDates)
+          const prevTag = mode === 'day' ? (row.compareAsDailyAverage ? '前7天日均' : row.compareLabel || '前一天') : '上期'
 
           const initialProfitText = initial.status === 'loading' ? '读取中…'
             : initial.status === 'error' ? '读取失败'
@@ -272,6 +273,7 @@ export function RefundReview() {
                 <div className="snapshot-metric-value">{fmtMoney(row.current.originalSales)}</div>
                 <div className="snapshot-metric-foot">
                   <span className={`snapshot-delta tone-${row.deltas.sales.tone}`}>{moneyDeltaText(row.deltas.sales)}</span>
+                  <span className="snapshot-prev">{prevTag} {row.deltas.sales.previous == null ? '暂无' : fmtMoney(row.deltas.sales.previous)}</span>
                 </div>
               </div>
 
@@ -281,9 +283,12 @@ export function RefundReview() {
                 <div className="snapshot-metric-foot">
                   {initial.status === 'ready' && row.current.initialProfit == null && baselineReason
                     ? <span className="snapshot-hint">{baselineReason}</span>
-                    : <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialProfit.tone : 'neutral'}`}>
-                        {initial.status === 'ready' ? moneyDeltaText(row.deltas.initialProfit) : '环比 —'}
-                      </span>}
+                    : <>
+                        <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialProfit.tone : 'neutral'}`}>
+                          {initial.status === 'ready' ? moneyDeltaText(row.deltas.initialProfit) : '环比 —'}
+                        </span>
+                        {initial.status === 'ready' && <span className="snapshot-prev">{prevTag} {row.deltas.initialProfit.previous == null ? '未记录' : fmtMoney(row.deltas.initialProfit.previous)}</span>}
+                      </>}
                 </div>
               </div>
 
@@ -293,9 +298,12 @@ export function RefundReview() {
                 <div className="snapshot-metric-foot">
                   {initial.status === 'ready' && row.current.initialMargin == null && baselineReason
                     ? <span className="snapshot-hint">{baselineReason}</span>
-                    : <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialMargin.tone : 'neutral'}`}>
-                        {initial.status === 'ready' ? rateDeltaText(row.deltas.initialMargin) : '环比 —'}
-                      </span>}
+                    : <>
+                        <span className={`snapshot-delta tone-${initial.status === 'ready' ? row.deltas.initialMargin.tone : 'neutral'}`}>
+                          {initial.status === 'ready' ? rateDeltaText(row.deltas.initialMargin) : '环比 —'}
+                        </span>
+                        {initial.status === 'ready' && <span className="snapshot-prev">{prevTag} {row.deltas.initialMargin.previous == null ? '未记录' : fmtPct(row.deltas.initialMargin.previous)}</span>}
+                      </>}
                 </div>
               </div>
             </div>
