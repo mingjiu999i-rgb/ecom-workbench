@@ -21,6 +21,7 @@ import './store-snapshot.css'
 const fmtMoney = (value: number | null) => value == null ? '—' : `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 const fmtMoneyExact = (value: number | null) => value == null ? '—' : `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const fmtPct = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(2)}%`
+const fmtCompletion = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(1)}%`
 
 function readStoreOrder(): StoreOrderPreference {
   try { return parseStoreOrder(window.localStorage.getItem(storeOrderKey)) }
@@ -151,7 +152,7 @@ export function RefundReview() {
         <div className="snapshot-formula-item"><strong>退货扣款 &amp; 退款率</strong>按原订单成交日回填的已发货退款；退款率 = 已发货退款 ÷ 订单成交额。</div>
         <div className="snapshot-formula-item"><strong>最新毛利率（甲方盈利口径）</strong>已保存最新甲方盈利（扣商品成本 + 推广费 + 运营费）÷ 有效订单销售额。</div>
         <div className="snapshot-formula-item"><strong>较初始折损</strong>最新毛利率 − 初始毛利率（百分点 pp），仅当两者均有完整记录时展示。</div>
-        <div className="snapshot-formula-item"><strong>环比红绿语义</strong>销售额与毛利率升绿降红；退货扣款与退款率升红预警、降绿好转。</div>
+        <div className="snapshot-formula-item"><strong>回款完成率</strong>已入账订单数 ÷ 应入账订单数；接近或达到 100% 说明结算基本完整，对应退款率更接近最终值。</div>
       </div>
     </section>}
 
@@ -303,6 +304,17 @@ export function RefundReview() {
                   <span className={`snapshot-delta tone-${row.deltas.latestMargin.tone}`}>{rateDeltaText(row.deltas.latestMargin)}</span>
                   {initial.status === 'ready' && row.current.marginErosionPp != null && (
                     <span className="snapshot-erosion" title="最新毛利率 − 初始毛利率">较初始 {row.current.marginErosionPp > 0 ? '+' : ''}{row.current.marginErosionPp.toFixed(2)}pp</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="snapshot-metric" title={row.current.completionRate != null ? `已入账 ${row.current.settledOrders} 单 / 应入账 ${row.current.eligibleOrders} 单${row.current.mature ? ' · 已全部回款' : ''}；${rateDeltaTitle(row.deltas.completionRate, row.compareLabel)}` : row.current.eligibleOrders == null ? '缺少已保存的入账订单统计' : '应入账订单数为零，不计算回款完成率'}>
+                <div className="snapshot-metric-label">回款完成率</div>
+                <div className={`snapshot-metric-value ${row.current.completionRate == null ? 'is-muted' : (row.current.mature || row.current.completionRate >= 0.98) ? 'is-good' : ''}`}>{fmtCompletion(row.current.completionRate)}</div>
+                <div className="snapshot-metric-foot">
+                  <span className={`snapshot-delta tone-${row.deltas.completionRate.tone}`}>{rateDeltaText(row.deltas.completionRate)}</span>
+                  {row.current.completionRate != null && (
+                    <span className="snapshot-erosion">{row.current.mature ? '已完成' : `${row.current.settledOrders}/${row.current.eligibleOrders}单`}</span>
                   )}
                 </div>
               </div>

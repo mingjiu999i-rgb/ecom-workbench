@@ -9,6 +9,7 @@ import './overview-refund.css'
 const money = (amount: number | null) => amount == null ? '待核对' : `¥${amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const changeMoney = (amount: number | null) => amount == null ? '待核对' : `${amount > 0 ? '+' : ''}${money(amount)}`
 const percent = (rate: number | null) => rate == null ? '—' : `${(rate * 100).toFixed(2)}%`
+const completionPercent = (rate: number | null) => rate == null ? '—' : `${(rate * 100).toFixed(1)}%`
 const time = (timestamp: string) => new Date(timestamp).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 
 // Only overview snapshots change here; all settlement data is preserved.
@@ -118,7 +119,7 @@ function StoreGroup({ data, today, store, label, expanded, onToggle, onViewDay }
           ))}
         </div>
       </div>
-      <table aria-label={`${label}原成交日变化`}><thead><tr><th>原成交日</th><th title="该原成交日的订单成交额，未扣除已发货退款及优惠券退款">订单成交金额</th><th>变化前</th><th>变化后</th><th>今日新增</th><th title="该原成交日截至目前的已发货退款 ÷ 订单成交金额；小字为今日新增占当日成交额">退款率</th><th>操作</th></tr></thead><tbody>{days.map(day => <tr key={day.orderDate}>
+      <table aria-label={`${label}原成交日变化`}><thead><tr><th>原成交日</th><th title="该原成交日的订单成交额，未扣除已发货退款及优惠券退款">订单成交金额</th><th>变化前</th><th>变化后</th><th>今日新增</th><th title="该原成交日截至目前的已发货退款 ÷ 订单成交金额；小字为今日新增占当日成交额">退款率</th><th title="该原成交日已入账订单数 ÷ 应入账订单数；接近或达到 100% 时说明当天结算已基本完整">回款完成率</th><th>操作</th></tr></thead><tbody>{days.map(day => <tr key={day.orderDate}>
         <td>{day.orderDate}</td>
         <td>{money(day.originalSales)}</td>
         <td>{money(day.before)}</td>
@@ -130,6 +131,14 @@ function StoreGroup({ data, today, store, label, expanded, onToggle, onViewDay }
               : <>
                 <strong className={day.refundRate >= 0.1 ? 'is-high' : ''}>{percent(day.refundRate)}</strong>
                 {day.addedRefundRate != null && day.added > 0 && <small>今日 +{percent(day.addedRefundRate)}</small>}
+              </>}
+        </td>
+        <td className="overview-refund-rate-cell" title={day.completionRate != null ? `已入账 ${day.settledOrders} 单 / 应入账 ${day.eligibleOrders} 单${day.mature ? ' · 已全部回款' : ''}` : day.eligibleOrders == null ? '缺少该原成交日的入账订单统计' : '当日应入账订单数为零，不计算回款完成率'}>
+          {day.eligibleOrders == null ? <span className="overview-refund-rate-muted">待核对</span>
+            : day.completionRate == null ? <span className="overview-refund-rate-muted">—</span>
+              : <>
+                <strong className={day.mature || day.completionRate >= 0.98 ? 'is-complete' : ''}>{completionPercent(day.completionRate)}</strong>
+                <small>{day.mature ? '已完成' : `${day.settledOrders}/${day.eligibleOrders}单`}</small>
               </>}
         </td>
         <td><button type="button" className="text-button" onClick={() => onViewDay(day.orderDate)}>查看该日结算</button></td>

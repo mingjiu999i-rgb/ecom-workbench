@@ -20,15 +20,25 @@ export function rankedRefundStores(summary: Summary, onlyAdded: boolean): Ranked
       || a.clientName.localeCompare(b.clientName, 'zh-CN') || a.store.name.localeCompare(b.store.name, 'zh-CN'))
 }
 
-function dailyOriginalSales(data: WorkbenchData, storeId: string, orderDate: string): number | null {
+function dailyCollectionMeta(data: WorkbenchData, storeId: string, orderDate: string) {
   const records = (data.collectionRecords || []).filter(row => row.storeId === storeId && row.date === orderDate)
-  if (!records.length || records.some(row => !finite(row.originalSales))) return null
-  return records.reduce((sum, row) => sum + cents(row.originalSales), 0) / 100
+  const originalSales = !records.length || records.some(row => !finite(row.originalSales))
+    ? null
+    : records.reduce((sum, row) => sum + cents(row.originalSales), 0) / 100
+  const hasOrderCounts = records.length > 0 && records.every(row => finite(row.eligibleOrders) && finite(row.settledOrders))
+  const eligibleOrders = hasOrderCounts ? records.reduce((sum, row) => sum + row.eligibleOrders, 0) : null
+  const settledOrders = hasOrderCounts ? records.reduce((sum, row) => sum + row.settledOrders, 0) : null
+  const completionRate = eligibleOrders != null && eligibleOrders > 0 && settledOrders != null
+    ? settledOrders / eligibleOrders
+    : null
+  const mature = eligibleOrders != null && eligibleOrders > 0 && settledOrders != null && settledOrders >= eligibleOrders
+  return { originalSales, eligibleOrders, settledOrders, completionRate, mature }
 }
 
 export type RefundOrderDayChange = {
   orderDate: string; originalSales: number | null; before: number; after: number
   added: number; change: number; refundRate: number | null; addedRefundRate: number | null
+  eligibleOrders: number | null; settledOrders: number | null; completionRate: number | null; mature: boolean
   observations: number
 }
 
@@ -42,10 +52,13 @@ export function refundOrderDayChanges(data: WorkbenchData, today: string, storeI
     const after = list[list.length - 1].after
     const added = list.reduce((sum, row) => sum + Math.max(0, cents(row.amount)), 0) / 100
     const change = list.reduce((sum, row) => sum + cents(row.amount), 0) / 100
-    const originalSales = dailyOriginalSales(data, storeId, orderDate)
+    const { originalSales, eligibleOrders, settledOrders, completionRate, mature } = dailyCollectionMeta(data, storeId, orderDate)
     const refundRate = originalSales != null && originalSales > 0 ? after / originalSales : null
     const addedRefundRate = originalSales != null && originalSales > 0 ? added / originalSales : null
-    return { orderDate, originalSales, before, after, added, change, refundRate, addedRefundRate, observations: list.length }
+    return {
+      orderDate, originalSales, before, after, added, change, refundRate, addedRefundRate,
+      eligibleOrders, settledOrders, completionRate, mature, observations: list.length,
+    }
   })
   if (sortBy === 'added') {
     return rows.sort((a, b) => b.added - a.added || b.orderDate.localeCompare(a.orderDate))

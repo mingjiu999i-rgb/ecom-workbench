@@ -144,6 +144,11 @@ test('each store compares its own latest 7-day window against its own prior 7 da
   assert.ok(Math.abs(s1.current.initialMargin - 8800 / 22000) < 1e-9)
   assert.ok(Math.abs(s1.current.latestMargin - 7000 / 20000) < 1e-9)
   assert.equal(s1.current.marginErosionPp, -5) // 35% - 40% = -5pp
+  assert.equal(s1.current.eligibleOrders, 20)
+  assert.equal(s1.current.settledOrders, 18)
+  assert.ok(Math.abs(s1.current.completionRate - 0.9) < 1e-9)
+  assert.equal(s1.current.mature, false)
+  assert.equal(s1.deltas.completionRate.diffPp, 0)
 
   // s1 sales up 20000 -> 22000 (+10%, good), refund up 1000 -> 2000 (+100%, bad)
   assert.equal(s1.deltas.sales.tone, 'good')

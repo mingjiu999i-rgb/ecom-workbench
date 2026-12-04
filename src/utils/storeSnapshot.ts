@@ -36,6 +36,10 @@ export interface SnapshotPeriodMetrics {
   latestProfit: number | null
   latestMargin: number | null
   marginErosionPp: number | null
+  eligibleOrders: number | null
+  settledOrders: number | null
+  completionRate: number | null
+  mature: boolean
   legacyRefund: boolean
   missingCostDays: number
   latestProfitIssue: string | null
@@ -72,6 +76,7 @@ export interface StoreSnapshotRow {
     shippedRefund: SnapshotMoneyDelta
     refundRate: SnapshotRateDelta
     latestMargin: SnapshotRateDelta
+    completionRate: SnapshotRateDelta
   }
 }
 
@@ -96,7 +101,8 @@ function emptyPeriod(start = '', end = '', spanDays = 0): SnapshotPeriodMetrics 
     start, end, spanDays, savedDays: 0, savedCollectionDays: 0, missingDates: [], hasData: false,
     originalSales: null, effectiveSales: null, shippedRefund: null, refundRate: null,
     initialProfit: null, initialMargin: null, latestProfit: null, latestMargin: null,
-    marginErosionPp: null, legacyRefund: false, missingCostDays: 0, latestProfitIssue: null,
+    marginErosionPp: null, eligibleOrders: null, settledOrders: null, completionRate: null, mature: false,
+    legacyRefund: false, missingCostDays: 0, latestProfitIssue: null,
     initialMissingCount: 0,
   }
 }
@@ -149,6 +155,13 @@ export function summarizeStorePeriod(data: WorkbenchData, storeId: string, start
   const marginErosionPp = initialMargin != null && latestMargin != null
     ? roundMoney((latestMargin - initialMargin) * 100)
     : null
+  const hasOrderCounts = collections.length > 0 && collections.every(row => Number.isFinite(row.eligibleOrders) && Number.isFinite(row.settledOrders))
+  const eligibleOrders = hasOrderCounts ? collections.reduce((total, row) => total + row.eligibleOrders, 0) : null
+  const settledOrders = hasOrderCounts ? collections.reduce((total, row) => total + row.settledOrders, 0) : null
+  const completionRate = eligibleOrders != null && eligibleOrders > 0 && settledOrders != null
+    ? settledOrders / eligibleOrders
+    : null
+  const mature = eligibleOrders != null && eligibleOrders > 0 && settledOrders != null && settledOrders >= eligibleOrders
   const missingCostDays = collections.filter(row => row.missingCostOrders > 0 || row.productCost == null).length
 
   return {
@@ -166,6 +179,10 @@ export function summarizeStorePeriod(data: WorkbenchData, storeId: string, start
     latestProfit,
     latestMargin,
     marginErosionPp,
+    eligibleOrders,
+    settledOrders,
+    completionRate,
+    mature,
     legacyRefund,
     missingCostDays,
     latestProfitIssue,
@@ -306,6 +323,7 @@ export function buildStoreSnapshots(data: WorkbenchData, options: StoreSnapshotO
         shippedRefund: moneyDelta(current.shippedRefund, previous?.shippedRefund ?? null, true, avgDays),
         refundRate: rateDelta(current.refundRate, previous?.refundRate ?? null, true),
         latestMargin: rateDelta(current.latestMargin, previous?.latestMargin ?? null, false),
+        completionRate: rateDelta(current.completionRate, previous?.completionRate ?? null, false),
       },
     }
   })

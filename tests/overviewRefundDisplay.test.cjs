@@ -40,11 +40,11 @@ test('expanded detail includes original-day sales, refund rate, today added rate
   ]
   const data = {
     collectionRecords: [
-      { storeId: 's', date: '2026-12-03', originalSales: 1000 }, // rate 5%, added 50 (5%)
-      { storeId: 's', date: '2026-12-01', originalSales: 5000 }, // rate 8%, added 200 (4%)
-      { storeId: 's', date: '2026-11-30', originalSales: 1000 }, // rate 25%, added 100 (10%)
-      { storeId: 's', date: '2026-11-29', originalSales: 0 },    // zero sales -> null rate
-      // 2026-11-28 intentionally missing collectionRecord -> null sales & null rate
+      { storeId: 's', date: '2026-12-03', originalSales: 1000, eligibleOrders: 10, settledOrders: 2 },   // rate 5%, added 50 (5%), completion 20%
+      { storeId: 's', date: '2026-12-01', originalSales: 5000, eligibleOrders: 50, settledOrders: 49 },  // rate 8%, added 200 (4%), completion 98%
+      { storeId: 's', date: '2026-11-30', originalSales: 1000, eligibleOrders: 20, settledOrders: 20 },  // rate 25%, added 100 (10%), completion 100% mature
+      { storeId: 's', date: '2026-11-29', originalSales: 0, eligibleOrders: 0, settledOrders: 0 },       // zero sales & zero eligible -> null rates
+      // 2026-11-28 intentionally missing collectionRecord -> null sales & null rates
     ],
     overviewRefundActivity: { version: 1, balances: [], changes },
   }
@@ -55,16 +55,29 @@ test('expanded detail includes original-day sales, refund rate, today added rate
   assert.equal(byAdded[0].originalSales, 5000)
   assert.ok(Math.abs(byAdded[0].refundRate - 0.08) < 1e-9)
   assert.ok(Math.abs(byAdded[0].addedRefundRate - 0.04) < 1e-9)
+  assert.equal(byAdded[0].settledOrders, 49)
+  assert.equal(byAdded[0].eligibleOrders, 50)
+  assert.ok(Math.abs(byAdded[0].completionRate - 0.98) < 1e-9)
+  assert.equal(byAdded[0].mature, false)
+
+  const matureRow = byAdded.find(r => r.orderDate === '2026-11-30')
+  assert.equal(matureRow.completionRate, 1)
+  assert.equal(matureRow.mature, true)
 
   const zeroRow = byAdded.find(r => r.orderDate === '2026-11-29')
   assert.equal(zeroRow.originalSales, 0)
   assert.equal(zeroRow.refundRate, null)
   assert.equal(zeroRow.addedRefundRate, null)
+  assert.equal(zeroRow.eligibleOrders, 0)
+  assert.equal(zeroRow.completionRate, null)
+  assert.equal(zeroRow.mature, false)
 
   const missingRow = byAdded.find(r => r.orderDate === '2026-11-28')
   assert.equal(missingRow.originalSales, null)
   assert.equal(missingRow.refundRate, null)
   assert.equal(missingRow.addedRefundRate, null)
+  assert.equal(missingRow.eligibleOrders, null)
+  assert.equal(missingRow.completionRate, null)
 
   const byRate = refundOrderDayChanges(data, '2026-12-04', 's', 'refundRate')
   assert.deepEqual(byRate.map(r => r.orderDate), ['2026-11-30', '2026-12-01', '2026-12-03', '2026-11-29', '2026-11-28'])

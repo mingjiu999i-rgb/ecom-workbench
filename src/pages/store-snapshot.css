@@ -47,13 +47,14 @@
 .snapshot-tag.tone-muted { color: #67768e; background: #f1f4f9; }
 .snapshot-empty-desc { margin: 0; color: #74829a; font-size: 12px; line-height: 1.7; }
 
-.snapshot-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.snapshot-metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
 .snapshot-metric { position: relative; padding: 13px 14px; border: 1px solid #eef1f7; border-radius: 11px; background: #f9faff; min-width: 0; transition: border-color .15s ease, background-color .15s ease; }
 .snapshot-metric:hover { border-color: #d5e0f7; background: #f5f8ff; }
 .snapshot-metric-label { font-size: 11px; color: #718099; margin-bottom: 6px; }
-.snapshot-metric-value { font-size: clamp(16px, 1.55vw, 21px); font-weight: 650; line-height: 1.25; letter-spacing: -.02em; color: #21324d; font-variant-numeric: tabular-nums; }
+.snapshot-metric-value { font-size: clamp(16px, 1.45vw, 20px); font-weight: 650; line-height: 1.25; letter-spacing: -.02em; color: #21324d; font-variant-numeric: tabular-nums; }
 .snapshot-metric-value.is-muted { color: #8c98ad; font-size: 16px; font-weight: 600; }
 .snapshot-metric-value.is-danger { color: #c44a65; }
+.snapshot-metric-value.is-good { color: #27876b; }
 .snapshot-metric-foot { margin-top: 7px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 11px; font-variant-numeric: tabular-nums; }
 .snapshot-delta { font-weight: 600; }
 .snapshot-delta.tone-good { color: #27876b; }
