@@ -2,12 +2,13 @@ import { RotateCcw } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useWorkbench } from '../store/workbench'
 import { observeOverviewRefunds, overviewDay, summarizeOverviewRefundTotals, summarizePendingRefundFunds } from '../utils/overviewRefundActivity'
-import { rankedRefundStores, refundOrderDayChanges, visibleRefundClients } from '../utils/overviewRefundDisplay'
+import { rankedRefundStores, refundOrderDayChanges, visibleRefundClients, type RefundDaySort } from '../utils/overviewRefundDisplay'
 import { Modal } from './Overlay'
 import './overview-refund.css'
 
 const money = (amount: number | null) => amount == null ? '待核对' : `¥${amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const changeMoney = (amount: number | null) => amount == null ? '待核对' : `${amount > 0 ? '+' : ''}${money(amount)}`
+const percent = (rate: number | null) => rate == null ? '—' : `${(rate * 100).toFixed(2)}%`
 const time = (timestamp: string) => new Date(timestamp).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 
 // Only overview snapshots change here; all settlement data is preserved.
@@ -104,9 +105,35 @@ function StoreGroup({ data, today, store, label, expanded, onToggle, onViewDay }
   store: ReturnType<typeof summarizeOverviewRefundTotals>['stores'][number]
   label: string; expanded: boolean; onToggle: () => void; onViewDay: (orderDate: string) => void
 }) {
-  const days = useMemo(() => expanded ? refundOrderDayChanges(data, today, store.storeId) : [], [data, today, store.storeId, expanded])
+  const [daySort, setDaySort] = useState<RefundDaySort>('added')
+  const days = useMemo(() => expanded ? refundOrderDayChanges(data, today, store.storeId, daySort) : [], [data, today, store.storeId, expanded, daySort])
   return <>
     <tr className="overview-refund-store" onClick={onToggle}><td><button type="button" className="text-button" aria-expanded={expanded} aria-label={`${expanded ? '收起' : '展开'}${label}原成交日明细`} onClick={event => { event.stopPropagation(); onToggle() }}>{expanded ? '▾' : '▸'} {label}</button></td><td className="overview-refund-added">{money(store.added)}</td><td>{money(store.reduced)}</td><td>{money(store.originalSales)}</td><td>{store.recordedDays} 天</td><td>{money(store.before)}</td><td>{money(store.after)}</td></tr>
-    {expanded && <tr className="overview-refund-expanded"><td colSpan={7}>{days.length ? <table aria-label={`${label}原成交日变化`}><thead><tr><th>原成交日</th><th>变化前</th><th>变化后</th><th>今日新增</th><th>净变化</th><th>操作</th></tr></thead><tbody>{days.map(day => <tr key={day.orderDate}><td>{day.orderDate}</td><td>{money(day.before)}</td><td>{money(day.after)}</td><td className="overview-refund-added">{money(day.added)}</td><td>{changeMoney(day.change)}</td><td><button type="button" className="text-button" onClick={() => onViewDay(day.orderDate)}>查看该日结算</button></td></tr>)}</tbody></table> : <p>{store.added == null || store.unknownBalances > 0 ? '该店当日基准或历史金额待核对，没有可靠的逐日变化可展示。' : '该店今天没有已保存的逐笔观察变化。'}</p>}</td></tr>}
+    {expanded && <tr className="overview-refund-expanded"><td colSpan={7}>{days.length ? <>
+      <div className="overview-refund-day-controls" aria-label={`${label}原成交日排序`}>
+        <span>排序</span>
+        <div className="overview-refund-day-tabs" role="group" aria-label="原成交日排序方式">
+          {([['added', '按今日新增降序'], ['refundRate', '按退款率降序'], ['date', '按原成交日降序']] as const).map(([value, text]) => (
+            <button key={value} type="button" aria-pressed={daySort === value} className={daySort === value ? 'active' : ''} onClick={() => setDaySort(value)}>{text}</button>
+          ))}
+        </div>
+      </div>
+      <table aria-label={`${label}原成交日变化`}><thead><tr><th>原成交日</th><th title="该原成交日的订单成交额，未扣除已发货退款及优惠券退款">订单成交金额</th><th>变化前</th><th>变化后</th><th>今日新增</th><th title="该原成交日截至目前的已发货退款 ÷ 订单成交金额；小字为今日新增占当日成交额">退款率</th><th>操作</th></tr></thead><tbody>{days.map(day => <tr key={day.orderDate}>
+        <td>{day.orderDate}</td>
+        <td>{money(day.originalSales)}</td>
+        <td>{money(day.before)}</td>
+        <td>{money(day.after)}</td>
+        <td className="overview-refund-added" title={day.change !== day.added ? `今日净变化 ${changeMoney(day.change)}` : undefined}>{money(day.added)}</td>
+        <td className="overview-refund-rate-cell" title={day.refundRate != null ? `变化后 ${money(day.after)} ÷ 当日成交额 ${money(day.originalSales)}${day.addedRefundRate != null && day.added > 0 ? `；今日新增占当日成交额 +${percent(day.addedRefundRate)}` : ''}` : day.originalSales == null ? '缺少该原成交日的订单成交金额，无法计算退款率' : '当日订单成交金额为零，不计算退款率'}>
+          {day.originalSales == null ? <span className="overview-refund-rate-muted">待核对</span>
+            : day.refundRate == null ? <span className="overview-refund-rate-muted">—</span>
+              : <>
+                <strong className={day.refundRate >= 0.1 ? 'is-high' : ''}>{percent(day.refundRate)}</strong>
+                {day.addedRefundRate != null && day.added > 0 && <small>今日 +{percent(day.addedRefundRate)}</small>}
+              </>}
+        </td>
+        <td><button type="button" className="text-button" onClick={() => onViewDay(day.orderDate)}>查看该日结算</button></td>
+      </tr>)}</tbody></table>
+    </> : <p>{store.added == null || store.unknownBalances > 0 ? '该店当日基准或历史金额待核对，没有可靠的逐日变化可展示。' : '该店今天没有已保存的逐笔观察变化。'}</p>}</td></tr>}
   </>
 }

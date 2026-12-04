@@ -29,3 +29,48 @@ test('expanded original-order-day detail groups observations without inventing a
     [['2026-11-29', 10, 17, 10, 7, 2], ['2026-11-28', 0, 5, 5, 5, 1]])
   assert.deepEqual(refundOrderDayChanges(data, '2026-12-01', 'missing'), [])
 })
+
+test('expanded detail includes original-day sales, refund rate, today added rate, and supports sorting', () => {
+  const changes = [
+    { id: '1', date: '2026-12-04', observedAt: '2026-12-04T01:00:00Z', storeId: 's', orderDate: '2026-12-03', before: 0, after: 50, amount: 50 },
+    { id: '2', date: '2026-12-04', observedAt: '2026-12-04T02:00:00Z', storeId: 's', orderDate: '2026-12-01', before: 200, after: 400, amount: 200 },
+    { id: '3', date: '2026-12-04', observedAt: '2026-12-04T03:00:00Z', storeId: 's', orderDate: '2026-11-30', before: 150, after: 250, amount: 100 },
+    { id: '4', date: '2026-12-04', observedAt: '2026-12-04T04:00:00Z', storeId: 's', orderDate: '2026-11-29', before: 0, after: 30, amount: 30 },
+    { id: '5', date: '2026-12-04', observedAt: '2026-12-04T05:00:00Z', storeId: 's', orderDate: '2026-11-28', before: 0, after: 10, amount: 10 },
+  ]
+  const data = {
+    collectionRecords: [
+      { storeId: 's', date: '2026-12-03', originalSales: 1000 }, // rate 5%, added 50 (5%)
+      { storeId: 's', date: '2026-12-01', originalSales: 5000 }, // rate 8%, added 200 (4%)
+      { storeId: 's', date: '2026-11-30', originalSales: 1000 }, // rate 25%, added 100 (10%)
+      { storeId: 's', date: '2026-11-29', originalSales: 0 },    // zero sales -> null rate
+      // 2026-11-28 intentionally missing collectionRecord -> null sales & null rate
+    ],
+    overviewRefundActivity: { version: 1, balances: [], changes },
+  }
+  const before = JSON.stringify(data)
+
+  const byAdded = refundOrderDayChanges(data, '2026-12-04', 's', 'added')
+  assert.deepEqual(byAdded.map(r => r.orderDate), ['2026-12-01', '2026-11-30', '2026-12-03', '2026-11-29', '2026-11-28'])
+  assert.equal(byAdded[0].originalSales, 5000)
+  assert.ok(Math.abs(byAdded[0].refundRate - 0.08) < 1e-9)
+  assert.ok(Math.abs(byAdded[0].addedRefundRate - 0.04) < 1e-9)
+
+  const zeroRow = byAdded.find(r => r.orderDate === '2026-11-29')
+  assert.equal(zeroRow.originalSales, 0)
+  assert.equal(zeroRow.refundRate, null)
+  assert.equal(zeroRow.addedRefundRate, null)
+
+  const missingRow = byAdded.find(r => r.orderDate === '2026-11-28')
+  assert.equal(missingRow.originalSales, null)
+  assert.equal(missingRow.refundRate, null)
+  assert.equal(missingRow.addedRefundRate, null)
+
+  const byRate = refundOrderDayChanges(data, '2026-12-04', 's', 'refundRate')
+  assert.deepEqual(byRate.map(r => r.orderDate), ['2026-11-30', '2026-12-01', '2026-12-03', '2026-11-29', '2026-11-28'])
+
+  const byDate = refundOrderDayChanges(data, '2026-12-04', 's', 'date')
+  assert.deepEqual(byDate.map(r => r.orderDate), ['2026-12-03', '2026-12-01', '2026-11-30', '2026-11-29', '2026-11-28'])
+
+  assert.equal(JSON.stringify(data), before)
+})

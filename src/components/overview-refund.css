@@ -18,11 +18,22 @@
 .overview-refund-view-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin: 10px 0 14px; color: #66758c; font-size: 12px; }
 .overview-refund-view-controls label:first-child { display: flex; align-items: center; gap: 7px; }
 .overview-refund-view-controls select { min-width: 220px; }
-.overview-refund-check { display: flex; align-items: center; gap: 6px; }
+.overview-refund-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.overview-refund-check input { width: 15px; height: 15px; min-height: auto; accent-color: var(--blue, #4166e8); cursor: pointer; }
 .overview-refund-added { color: #b4233b; font-weight: 700; font-variant-numeric: tabular-nums; }
 .overview-refund-store .text-button { text-align: left; }
 .overview-refund-store { cursor: pointer; }
 .overview-refund-expanded > td { background: #f9fbfe; padding: 10px 12px; }
 .overview-refund-expanded table { width: 100%; }
 .overview-refund-expanded p { margin: 0; color: #718096; font-size: 12px; }
+.overview-refund-day-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; color: #66758c; font-size: 11px; }
+.overview-refund-day-tabs { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border-radius: 7px; background: #eef2f8; }
+.overview-refund-day-tabs button { min-height: 26px; padding: 3px 9px; border: 0; border-radius: 5px; background: transparent; color: #66758c; font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.overview-refund-day-tabs button:hover { color: #2b3e5c; }
+.overview-refund-day-tabs button.active { background: #fff; color: #365ddc; font-weight: 600; box-shadow: 0 1px 3px #23344f12; }
+.overview-refund-rate-cell { line-height: 1.35; font-variant-numeric: tabular-nums; }
+.overview-refund-rate-cell strong { display: block; color: #283851; font-weight: 650; }
+.overview-refund-rate-cell strong.is-high { color: #b4233b; }
+.overview-refund-rate-cell small { display: block; margin-top: 2px; color: #7a879d; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.overview-refund-rate-muted { color: #8c98ad; }
 @media (max-width: 600px) { .overview-refund-equation { flex-wrap: wrap; gap: 12px; } .overview-refund-equation > div { flex-basis: 80%; } }
