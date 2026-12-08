@@ -1,6 +1,6 @@
 import type { CollectionRecord, OrderAccountingLedger, ProfitRecord } from '../types/models'
 import { isSupplementOrder, type ProductCostMatch } from './orderCostMatching'
-import { calculateProductMetrics, calculateSummaries, type Fund, type Order, type Promotion, type Refund } from './pddCalculations'
+import { calculateProductMetrics, calculateSummaries, isInvalidOrderStatus, type Fund, type Order, type Promotion, type Refund } from './pddCalculations'
 
 // Store a fingerprint for deduplication, never the signature's original remarks
 // or business descriptions. The ordinal retains identical but distinct rows.
@@ -32,7 +32,7 @@ export function preparePddAccounting(input: Input) {
     const match = input.resolveCost(order)
     const supplement = isSupplementOrder(order)
     orders.set(order.id, {
-      id: order.id, date: order.payDate, receipt: order.receipt, cancelled: order.status.includes('取消'),
+      id: order.id, date: order.payDate, receipt: order.receipt, cancelled: isInvalidOrderStatus(order.status),
       quantity: order.quantity, productId: existing?.productId || match?.productId || input.linkedProductId(order),
       // A matched order keeps its first imported unit cost, including zero.
       // Later SKU edits apply only to orders that do not yet have a snapshot.
