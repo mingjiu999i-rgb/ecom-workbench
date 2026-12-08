@@ -380,6 +380,7 @@ test('legacy initialization cannot erase settled receipts when the wrong fund da
 
 test('unshipped full refunds remove sales and cost while retaining the original promotion in product profit', () => {
   const result = next(initial(), { refunds: [{ ...refund(), stage: '未发货' }] })
+  assert.equal(result.summaries[0].orderCount, 0)
   assert.equal(result.summaries[0].effectiveSales, 0)
   assert.equal(result.summaries[0].productCost, 0)
   assert.equal(result.summaries[0].promotionFee, 20)
@@ -388,4 +389,57 @@ test('unshipped full refunds remove sales and cost while retaining the original 
   assert.equal(result.productMetrics[0].quantity, 0)
   assert.equal(result.productMetrics[0].promotion, 20)
   assert.equal(result.productMetrics[0].estimatedProfit, -20)
+})
+
+test('orderCount sums valid non-supplement item quantities and excludes invalid or unshipped-refunded statuses', () => {
+  const result = preparePddAccounting(input({
+    orders: [
+      { ...order('261207-valid-1', '2026-12-07'), status: '待发货', quantity: 2, receipt: 40 },
+      { ...order('261207-valid-2', '2026-12-07'), status: '已发货，待收货', quantity: 3, receipt: 60 },
+      { ...order('261207-shipped-refund', '2026-12-07'), status: '已发货，退款成功', quantity: 1, receipt: 20 },
+      { ...order('261207-unshipped-status', '2026-12-07'), status: '未发货，退款成功', quantity: 4, receipt: 80 },
+      { ...order('261207-unshipped-aftersale', '2026-12-07'), status: '待发货', quantity: 2, receipt: 40 },
+      { ...order('261207-cancelled', '2026-12-07'), status: '已取消', quantity: 1, receipt: 20 },
+      { ...order('261207-pending', '2026-12-07'), status: '待成交', quantity: 1, receipt: 20 },
+      { ...order('261207-unclosed', '2026-12-07'), status: '未成交，退款成功', quantity: 1, receipt: 20 },
+      { ...order('261207-unpaid', '2026-12-07'), status: '待付款', quantity: 1, receipt: 20 },
+      { ...order('261207-supplement', '2026-12-07'), status: '已发货', product: '补收差价', quantity: 5, receipt: 10 },
+      { ...order('261207-no-paydate', ''), status: '待成交', quantity: 9, receipt: 180 },
+    ],
+    refunds: [
+      { ...refund('ref-unshipped', '261207-unshipped-aftersale', 40), stage: '未发货' },
+      { ...refund('ref-shipped', '261207-shipped-refund', 20), stage: '已发货' },
+    ],
+    funds: [
+      fund('refund-shipped', -20, 0, '0020002', 'refund', '261207-shipped-refund'),
+    ],
+  }))
+  assert.equal(result.summaries.length, 1)
+  const row = result.summaries[0]
+  assert.equal(row.date, '2026-12-07')
+  // Valid non-supplement item quantities: 2 + 3 + 1 = 6 (shipped-refund kept; unshipped-status/aftersale, cancelled/pending/unclosed/unpaid, supplement excluded)
+  assert.equal(row.orderCount, 6)
+  // Valid eligible order count includes supplement row (4 eligible order rows), original sales = 40 + 60 + 20 + 10 = 130
+  assert.equal(row.eligibleOrders, 4)
+  assert.equal(row.originalSales, 130)
+  assert.equal(row.shippedRefund, 20)
+  assert.equal(row.effectiveSales, 110)
+  assert.equal(row.productCost, 180)
+})
+
+test('importing a new date applies the new orderCount without recalculating untouched historical dates', () => {
+  const first = initial()
+  const historical = { ...records(first)[0], orderCount: 99 }
+  const result = preparePddAccounting(input({
+    previous: JSON.parse(JSON.stringify(first.ledger)),
+    savedRecords: [historical],
+    savedProfits: profitRecords(first),
+    orders: [
+      { ...order('261208-1', '2026-12-08'), status: '待发货', quantity: 2 },
+      { ...order('261208-2', '2026-12-08'), status: '未发货，退款成功', quantity: 3 },
+    ],
+  }))
+  assert.deepEqual(result.summaries.map(row => row.date), ['2026-12-08'])
+  assert.equal(result.summaries[0].orderCount, 2)
+  assert.equal(historical.orderCount, 99)
 })
