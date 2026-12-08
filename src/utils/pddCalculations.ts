@@ -11,6 +11,10 @@ export type ProductMetric = { date: string; productId: string; product: string; 
 
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
 
+export function isInvalidOrderStatus(status: string): boolean {
+  return /取消|未成交|待成交|待付款|未付款|待支付/.test(status) || (status.includes('未发货') && status.includes('退款成功'))
+}
+
 function actualShippedRefunds(shipped: Set<string>, funds: Fund[]) {
   const principal = new Map<string, number>()
   const coupon = new Map<string, number>()
@@ -28,7 +32,7 @@ export function calculateSummaries(orders: Order[], refunds: Refund[], funds: Fu
     const dayOrders = orders.filter(o => o.shop === shop && o.payDate === date); const ids = new Set(dayOrders.map(o => o.id))
     const dayRefunds = refunds.filter(r => r.shop === shop && ids.has(r.orderId) && r.status === '退款成功')
     const unshipped = new Set(dayRefunds.filter(r => r.stage === '未发货').map(r => r.orderId)); const shipped = new Set(dayRefunds.filter(r => r.stage === '已发货' && !unshipped.has(r.orderId)).map(r => r.orderId))
-    const validOrders = dayOrders.filter(o => !unshipped.has(o.id) && !o.status.includes('取消')); const eligible = new Set(validOrders.map(o => o.id))
+    const validOrders = dayOrders.filter(o => !unshipped.has(o.id) && !isInvalidOrderStatus(o.status)); const eligible = new Set(validOrders.map(o => o.id))
     const dayFunds = funds.filter(f => f.shop === shop && ids.has(f.orderId)); const original = validOrders.reduce((n, o) => n + o.receipt, 0)
     const { principal: shippedRefundByOrder, coupon: shippedCouponRefundByOrder } = actualShippedRefunds(shipped, dayFunds)
     const orderShippedRefund = [...shippedRefundByOrder.values()].reduce((n, value) => n + value, 0)
@@ -41,11 +45,13 @@ export function calculateSummaries(orders: Order[], refunds: Refund[], funds: Fu
     const smallPayment = dayFunds.filter(f => f.businessCode === '0040001' && f.expense < 0).reduce((n, f) => n + Math.abs(f.expense), 0)
     const appealReimbursement = dayFunds.filter(f => f.businessCode === '0130005' && f.income > 0).reduce((n, f) => n + f.income, 0)
     let productCost = 0; let missing = 0
-    validOrders.filter(order => !isSupplementOrder(order)).forEach(order => { const match = resolveCost(order); if (!match) missing += 1; else productCost += match.cost * order.quantity })
+    const nonSupplementValidOrders = validOrders.filter(order => !isSupplementOrder(order))
+    nonSupplementValidOrders.forEach(order => { const match = resolveCost(order); if (!match) missing += 1; else productCost += match.cost * order.quantity })
+    const orderCount = round(nonSupplementValidOrders.reduce((n, order) => n + (Number.isFinite(order.quantity) && order.quantity > 0 ? order.quantity : 0), 0))
     const dayPromotions = promotions.filter(p => p.shop === shop && p.date === date)
     const promotionFee = dayPromotions.length ? dayPromotions.reduce((n, p) => n + p.amount, 0) : savedRecords.find(record => record.date === date)?.promotionFee ?? 0
     const settled = [...eligible].filter(id => positive.has(id)).length
-    return { shop, date, orderCount: dayOrders.length, originalSales: round(original), effectiveSales: round(effective), shippedRefund: round(orderShippedRefund), orderShippedRefund: round(orderShippedRefund), couponRefund: round(couponRefund), basicServiceFee: round(basicServiceFee), afterSaleCompensation: round(afterSaleCompensation), smallPayment: round(smallPayment), appealReimbursement: round(appealReimbursement), productCost: missing ? null : round(productCost), promotionFee: round(promotionFee), estimatedProfit: missing ? null : round(effective - productCost - promotionFee), currentNet: round(currentNet), unsettledAmount: round(unsettledAmount), profit: missing ? null : round(currentNet - productCost - promotionFee), eligibleOrders: eligible.size, settledOrders: settled, completionRate: eligible.size ? settled / eligible.size : 1, mature: settled === eligible.size, missingCostOrders: missing, unknownFunds: dayFunds.filter(f => f.category === 'unknown').length }
+    return { shop, date, orderCount, originalSales: round(original), effectiveSales: round(effective), shippedRefund: round(orderShippedRefund), orderShippedRefund: round(orderShippedRefund), couponRefund: round(couponRefund), basicServiceFee: round(basicServiceFee), afterSaleCompensation: round(afterSaleCompensation), smallPayment: round(smallPayment), appealReimbursement: round(appealReimbursement), productCost: missing ? null : round(productCost), promotionFee: round(promotionFee), estimatedProfit: missing ? null : round(effective - productCost - promotionFee), currentNet: round(currentNet), unsettledAmount: round(unsettledAmount), profit: missing ? null : round(currentNet - productCost - promotionFee), eligibleOrders: eligible.size, settledOrders: settled, completionRate: eligible.size ? settled / eligible.size : 1, mature: settled === eligible.size, missingCostOrders: missing, unknownFunds: dayFunds.filter(f => f.category === 'unknown').length }
   })
 }
 
@@ -58,7 +64,7 @@ export function calculateProductMetrics(orders: Order[], refunds: Refund[], fund
     const dayRefunds = refunds.filter(refund => ids.has(refund.orderId) && refund.status === '退款成功')
     const unshipped = new Set(dayRefunds.filter(refund => refund.stage === '未发货').map(refund => refund.orderId))
     const shipped = new Set(dayRefunds.filter(refund => refund.stage === '已发货' && !unshipped.has(refund.orderId)).map(refund => refund.orderId))
-    const validOrders = dayOrders.filter(order => !unshipped.has(order.id) && !order.status.includes('取消'))
+    const validOrders = dayOrders.filter(order => !unshipped.has(order.id) && !isInvalidOrderStatus(order.status))
     const dayFunds = funds.filter(fund => ids.has(fund.orderId))
     const { principal: shippedRefund, coupon: couponRefund } = actualShippedRefunds(shipped, dayFunds)
     const eligibleIds = new Set(validOrders.map(order => order.id))

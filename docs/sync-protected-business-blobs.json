@@ -2,8 +2,8 @@
   "commit": "97ed2fafe9d28148bd77f0af09a972d71fab8e23",
   "files": {
     "src/pages/PddAnalyzer.tsx": "0649309058785bbb2a0235b19ea89741ac7bda80",
-    "src/utils/pddLedger.ts": "5cdd3bf542e134409e730b08419f4d2a3b757fb1",
-    "src/utils/pddCalculations.ts": "7b6b4d59a848e4b3e45fca5b1b8acf3940aaae4d",
+    "src/utils/pddLedger.ts": "6af7abded5f960332a7ad64afad8576883adf95c",
+    "src/utils/pddCalculations.ts": "ec420fad098d7d799a6c7e32b1c4a5be4a4d68a8",
     "src/utils/collectionRefunds.ts": "02acc71c0efec14ba8d87ea21b94b8f9ca70f733",
     "src/utils/settlementWorkbook.ts": "bc7e5f41441cadb1c506bbb9f5881e46c4dc26f2",
     "src/utils/profitWorkbook.ts": "4570243e683a93434371152b7809927da9833b85",
@@ -16,5 +16,6 @@
   "settlementWarningPresentationUpdate": "2026-11-06: replace vague export-warning list with read-only date/amount/ownership evidence; original export validation, workbook, import/calculation handlers, ledgers, storage and sync unchanged.",
   "profitRefundBasisUpdate": "2026-11-13: new display-only initial snapshots exclude shipped principal refunds; latest accounting and export calculations remain unchanged. PddAnalyzer explanatory text only; original import/calculation segments are still pinned.",
   "productPreviewUpdate": "2026-11-22: product preview display calculations use saved order index; settlement import, ledger and persistence rules unchanged",
-  "storeDropdownPresentationUpdate": "2026-12-01: PddAnalyzer store dropdown only delegates local browser ordering to a display component; original import, accounting, refund and export calculation segments remain byte-identical."
+  "storeDropdownPresentationUpdate": "2026-12-01: PddAnalyzer store dropdown only delegates local browser ordering to a display component; original import, accounting, refund and export calculation segments remain byte-identical.",
+  "validOrderCountUpdate": "2026-12-08: user-authorized targeted update to pddCalculations.ts and pddLedger.ts so orderCount sums item quantities of valid non-supplement orders (excluding cancelled, unpaid/unclosed, and unshipped-refunded statuses); sales, cost snapshot, promotion, profit, net collection, and refund backfill rules remain unchanged."
 }
