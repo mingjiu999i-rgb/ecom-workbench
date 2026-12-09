@@ -109,15 +109,13 @@ export function appendProfitBaselineDisplay(workbook: XLSX.WorkBook, data: Workb
               const metricAddress = XLSX.utils.encode_cell({ r: row + offset, c: columnIndex + 2 })
               const template = preview[metricAddress]
               const value = display[field]
-              preview[metricAddress] = { t: value == null ? 's' : 'n', v: value ?? '', s: {
-                ...template.s, fill: { patternType: 'solid', fgColor: { rgb: 'FFF6E5' } },
-              } }
+              preview[metricAddress] = { t: value == null ? 's' : 'n', v: value ?? '', s: template.s }
             }
             if (display.quantityProxy) {
               const metricAddress = XLSX.utils.encode_cell({ r: row - 4, c: columnIndex + 2 })
               const template = preview[metricAddress]
               preview[metricAddress] = { t: 'n', v: display.quantity, s: {
-                ...template.s, numFmt: '#,##0.##"*"', fill: { patternType: 'solid', fgColor: { rgb: 'FFF6E5' } },
+                ...template.s, numFmt: '#,##0.##"*"',
               } }
             }
           }
@@ -142,7 +140,7 @@ export function appendProfitBaselineDisplay(workbook: XLSX.WorkBook, data: Workb
     })
   })
   preview.A2.v = String(preview.A2.v).replace('无完整订单索引的历史数据只显示有效销售额（历史），与新口径月汇总分开。',
-    '有效销售额、成本、推广费、运营费和销量展示已保存的产品数据。只有一个产品时，店铺订单成交额为各店已保存成交额的对照合计；保存的店铺与产品成本、推广费和有效销售额通过核对后，利润与退款指标按店铺回款明细及已保存产品指标展示，浅黄色格表示该展示口径，带*的销量以订单数暂代。多产品或来源不完整时，依赖逐单归属的指标留空，不以零代替。产品有效销售额与店铺回款如有差额，需核对原订单。')
+    '有效销售额、成本、推广费、运营费和销量展示已保存的产品数据。只有一个产品时，店铺订单成交额为各店已保存成交额的对照合计；保存的店铺与产品成本、推广费和有效销售额通过核对后，利润与退款指标按店铺回款明细及已保存产品指标展示，带*的销量以订单数暂代。多产品或来源不完整时，依赖逐单归属的指标留空，不以零代替。产品有效销售额与店铺回款如有差额，需核对原订单。')
   const summary = workbook.Sheets['总览']
   summary.F5.v = '最新盈亏'
   cell(summary, 4, 12, '初始预估盈亏', summary.F5)
