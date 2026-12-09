@@ -134,7 +134,78 @@ export function appendTodayRefundColumn(workbook: XLSX.WorkBook, data: Workbench
   if (noteRow != null && sheet['!rows']?.[noteRow]) sheet['!rows'][noteRow] = { hpt: 65 }
 }
 
+export function appendProductPreviewRefundRate(workbook: XLSX.WorkBook) {
+  const sheet = workbook.Sheets['产品预览']
+  if (!sheet || !sheet['!ref']) return
+  const range = XLSX.utils.decode_range(sheet['!ref'])
+  const lastColumn = range.e.c
+  const headers = Object.keys(sheet).filter(key => /^B\d+$/.test(key) && sheet[key]?.v === '日期')
+    .map(key => Number(key.slice(1)) - 1).sort((a, b) => a - b)
+  const insertAfter = new Map<number, number>()
+  for (const start of headers) {
+    const deductionRow = start + 9
+    if (sheet[address(deductionRow, 1)]?.v === '退款扣款' && sheet[address(deductionRow + 1, 1)]?.v !== '退款率') {
+      insertAfter.set(deductionRow, start)
+    }
+  }
+  if (!insertAfter.size) return
+
+  const rebuilt: XLSX.WorkSheet = { '!cols': sheet['!cols'], '!sheetViews': sheet['!sheetViews'], '!freeze': sheet['!freeze'] }
+  const rows: XLSX.RowInfo[] = []
+  const rowMap = new Map<number, number>()
+  let targetRow = 0
+  for (let sourceRow = 0; sourceRow <= range.e.r; sourceRow += 1) {
+    rowMap.set(sourceRow, targetRow)
+    for (let column = 0; column <= lastColumn; column += 1) {
+      const key = address(sourceRow, column)
+      if (sheet[key]) rebuilt[address(targetRow, column)] = copy(sheet[key])
+    }
+    rows.push(sheet['!rows']?.[sourceRow] || { hpt: 23 })
+    targetRow += 1
+
+    const blockStart = insertAfter.get(sourceRow)
+    if (blockStart != null) {
+      rebuilt[address(targetRow, 0)] = copy(sheet[address(sourceRow, 0)])
+      rebuilt[address(targetRow, 1)] = { ...copy(sheet[address(sourceRow, 1)]), t: 's', v: '退款率' }
+      for (let column = 2; column <= lastColumn; column += 1) {
+        const salesCell = sheet[address(blockStart + 1, column)]
+        const deductionCell = sheet[address(sourceRow, column)]
+        const template = copy(sheet[address(blockStart + 8, column)])
+        const value = known(deductionCell) && known(salesCell) && salesCell.v > 0 ? deductionCell.v / salesCell.v : ''
+        rebuilt[address(targetRow, column)] = {
+          ...template,
+          t: value === '' ? 's' : 'n',
+          v: value,
+          s: { ...(template.s || {}), numFmt: template.s?.numFmt || '0.00%' },
+        }
+      }
+      rows.push({ hpt: 23 })
+      targetRow += 1
+    }
+  }
+
+  const lastRow = targetRow - 1
+  for (let r = 0; r <= lastRow; r += 1) {
+    for (let c = 0; c <= lastColumn; c += 1) {
+      const key = address(r, c)
+      const cell = rebuilt[key] || (rebuilt[key] = { t: 's', v: '' })
+      cell.s = { ...(cell.s || {}), fill: cell.s?.fill || white }
+    }
+  }
+  if (typeof rebuilt.A2?.v === 'string' && !rebuilt.A2.v.includes('退款率=')) {
+    rebuilt.A2 = { ...copy(rebuilt.A2), v: `${rebuilt.A2.v} 退款率=退款扣款÷订单成交额。` }
+  }
+  rebuilt['!merges'] = (sheet['!merges'] || []).map(merge => ({
+    s: { r: rowMap.get(merge.s.r) ?? merge.s.r, c: merge.s.c },
+    e: { r: rowMap.get(merge.e.r) ?? merge.e.r, c: merge.e.c },
+  }))
+  rebuilt['!rows'] = rows
+  rebuilt['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastColumn } })
+  workbook.Sheets['产品预览'] = rebuilt
+}
+
 export function appendSettlementDisplayExtensions(workbook: XLSX.WorkBook, data: WorkbenchData, stores: Store[], profits: ProfitRecord[], now?: string) {
   mergeFreshPotatoPreview(workbook, data, stores, profits)
+  appendProductPreviewRefundRate(workbook)
   appendTodayRefundColumn(workbook, data, stores, now)
 }

@@ -160,9 +160,9 @@ test('product preview updates effective sales when a confirmed refund is backfil
     orderAccountingLedgers: [result.ledger],
   }
   const preview = createSettlementWorkbook(data, { clientId: 'client' }).Sheets['产品预览']
-  assert.deepEqual(Array.from({ length: 12 }, (_, index) => preview[`B${index + 5}`].v), [
+  assert.deepEqual(Array.from({ length: 13 }, (_, index) => preview[`B${index + 5}`].v), [
     '店铺成交额（对照）', '货品成本', '商品毛利润', '推广花费', '运营费用预估', '当天销量',
-    '初始盈亏', '初始毛利率', '退款扣款', '有效销售额', '最新盈亏', '最新毛利率',
+    '初始盈亏', '初始毛利率', '退款扣款', '退款率', '有效销售额', '最新盈亏', '最新毛利率',
   ])
   assert.equal(preview.C5.v, 100)
   assert.equal(preview.D5.v, 100)
@@ -170,9 +170,12 @@ test('product preview updates effective sales when a confirmed refund is backfil
   assert.equal(preview.C6.v, 30)
   assert.equal(preview.C7.v, preview.C5.v - preview.C6.v)
   assert.equal(preview.C9.v, 2)
-  assert.equal(preview.C14.v, 68)
-  assert.equal(preview.D14.v, 68)
-  assert.equal(preview.E14.v, 136)
+  assert.equal(preview.C14.v, 0.42)
+  assert.equal(preview.D14.v, 0.42)
+  assert.equal(preview.E14.v, 0.42)
+  assert.equal(preview.C15.v, 68)
+  assert.equal(preview.D15.v, 68)
+  assert.equal(preview.E15.v, 136)
   assert.equal(preview.D6.v, currentProfit.cost)
   assert.equal(preview.E6.v, currentProfit.cost * 2)
   assert.equal(preview.D8.v, currentProfit.promotion)
@@ -186,18 +189,19 @@ test('product preview updates effective sales when a confirmed refund is backfil
   assert.equal(preview.C11.v, 48)
   assert.equal(preview.C12.v, 0.48)
   assert.equal(preview.C13.v, 42)
-  assert.equal(preview.C15.v, 6)
-  assert.equal(preview.C16.v, 0.06)
+  assert.equal(preview.C16.v, 6)
+  assert.equal(preview.C17.v, 0.06)
   assert.equal(preview.D11.v, preview.D7.v - preview.D8.v - preview.D9.v)
   assert.equal(preview.E13.v, 84)
   assert(!Object.values(preview).some(cell => cell?.v === '待补齐'))
-  assert.equal(preview.C14.v + preview.C13.v - preview.C5.v, 10) // Service fee, compensation and small payment.
+  assert.equal(preview.C15.v + preview.C13.v - preview.C5.v, 10) // Service fee, compensation and small payment.
   const later = next(result, { funds: [fund('refund-later', -10, 0, '0020002', 'refund')] })
   const changed = createSettlementWorkbook({ ...data, collectionRecords: records(later), profitRecords: profitRecords(later), orderAccountingLedgers: [later.ledger] }, { clientId: 'client' }).Sheets['产品预览']
   assert.equal(changed.C5.v, 100)
-  assert.equal(changed.C14.v, 58)
+  assert.equal(changed.C14.v, 0.52)
+  assert.equal(changed.C15.v, 58)
   assert.equal(changed.C13.v, 52)
-  assert.equal(changed.C15.v, -4)
+  assert.equal(changed.C16.v, -4)
   const mixedDay = createSettlementWorkbook({ ...data,
     stores: [...data.stores, { id: 'legacy', clientId: 'client', name: '历史店铺', storeStatus: '启用' }],
     collectionRecords: [currentCollection, { ...currentCollection, id: 'legacy', storeId: 'legacy' }],
@@ -208,7 +212,8 @@ test('product preview updates effective sales when a confirmed refund is backfil
   assert.equal(mixedDay.C8.v, currentProfit.promotion * 2)
   assert.equal(mixedDay.C9.v, currentProfit.operationFee * 2)
   assert.equal(mixedDay.C10.v, currentProfit.quantity * 2)
-  assert.equal(mixedDay.C14.v, 136)
+  assert.equal(mixedDay.C14.v, 0.42)
+  assert.equal(mixedDay.C15.v, 136)
   assert.equal(mixedDay.C13.v, 84)
 })
 
@@ -263,23 +268,33 @@ test('single-product preview uses saved store days only when cost and promotion 
   assert.equal(preview.C8.v, 20)
   assert.equal(preview.C9.v, 18)
   assert.equal(preview.C10.v, 40)
-  assert.equal(preview.C14.v, 927)
-  for (const row of [7, 11, 12, 13, 15, 16]) assert.equal(preview[`C${row}`].v, '')
+  assert.equal(preview.C15.v, 927)
+  for (const row of [7, 11, 12, 13, 14, 16, 17]) assert.equal(preview[`C${row}`].v, '')
   assert.equal(createSettlementWorkbook(data, { clientId: 'client' }).Sheets['店铺回款'].D8.v, 930)
   const reconciled = { ...data, collectionRecords: [{ ...collection, productCost: 700, promotionFee: 20, shippedRefund: 2 }] }
   const filled = createSettlementWorkbook(reconciled, { clientId: 'client' }).Sheets['产品预览']
   assert.equal(filled.C7.v, 230)
   assert.equal(filled.C11.v, 192)
   assert.equal(filled.C13.v, 2)
-  assert.equal(filled.C15.v, 190)
-  assert.equal(filled.D15.v, 190)
+  assert.equal(filled.C14.v, 2 / 930)
+  assert.equal(filled.C16.v, 190)
+  assert.equal(filled.D16.v, 190)
+  assert.equal(filled.C7.s.fill.fgColor.rgb, 'FFFFFF')
+  assert.equal(filled.C14.s.fill.fgColor.rgb, 'FFFFFF')
+  assert.equal(filled.D7.s.fill.fgColor.rgb, 'A8E3DF')
+  assert.equal(filled.D14.s.fill.fgColor.rgb, 'A8E3DF')
+  assert.equal(filled.D16.s.fill.fgColor.rgb, 'A8E3DF')
+  assert(!Object.values(filled).some(cell => cell?.s?.fill?.fgColor?.rgb === 'FFF6E5'))
   const proxy = createSettlementWorkbook({ ...reconciled, profitRecords: [{ ...profit, quantity: undefined }] }, { clientId: 'client' }).Sheets['产品预览']
   assert.equal(proxy.C10.v, collection.orderCount)
   assert.match(proxy.C10.s.numFmt, /\*/)
+  assert.equal(proxy.C10.s.fill.fgColor.rgb, 'FFFFFF')
   assert.equal(proxy.D10.v, collection.orderCount)
+  assert.equal(proxy.D10.s.fill.fgColor.rgb, 'A8E3DF')
   const largeDifference = createSettlementWorkbook({ ...reconciled, profitRecords: [{ ...profit, amount: 800 }] }, { clientId: 'client' }).Sheets['产品预览']
   assert.equal(largeDifference.C7.v, '')
   assert.equal(largeDifference.C13.v, '')
+  assert.equal(largeDifference.C14.v, '')
 })
 
 test('all clients export separate overview, product preview and store details with cross-store monthly totals', t => {
@@ -306,8 +321,8 @@ test('all clients export separate overview, product preview and store details wi
   assert.equal(preview.B5.v, '店铺成交额（对照）')
   assert.equal(preview.C5.v, 200)
   assert.equal(preview.D5.v, 200)
-  assert.equal(preview.C14.v, 200)
-  assert.equal(preview.D14.v, 200)
+  assert.equal(preview.C15.v, 200)
+  assert.equal(preview.D15.v, 200)
   assert.equal(preview.D7.v, 140)
   assert.equal(workbook.Sheets['总览'].A12.v, '规格销量汇总')
   assert(!Object.values(workbook.Sheets['总览']).some(cell => cell?.v === '销量待补明细'))
@@ -315,7 +330,7 @@ test('all clients export separate overview, product preview and store details wi
   assert(!Object.values(workbook.Sheets['总览']).some(cell => cell?.v === '产品利润汇总'))
   const other = createSettlementWorkbook(data, { clientId: 'other' })
   assert.deepEqual(other.SheetNames, ['总览', '产品预览', '另一甲方店回款'])
-  assert.equal(other.Sheets['产品预览'].C14.v, 100)
+  assert.equal(other.Sheets['产品预览'].C15.v, 100)
   const empty = createSettlementWorkbook({ ...data, profitRecords: [] }, { clientId: 'client' })
   assert.equal(empty.Sheets['产品预览'].A4.v, '暂无已同步的产品利润数据')
 })

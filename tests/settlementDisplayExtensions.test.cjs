@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const ts = require('typescript')
 require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, filename)
 const XLSX = require('xlsx-js-style')
-const { mergeFreshPotatoPreview, appendTodayRefundColumn } = require('../src/utils/settlementDisplayExtensions.ts')
+const { mergeFreshPotatoPreview, appendProductPreviewRefundRate, appendTodayRefundColumn } = require('../src/utils/settlementDisplayExtensions.ts')
 const colorfulId = 'product-e5910c4f-73e5-4304-aa32-53df57597b74'
 const freshId = 'product-0c800d64-ca10-49eb-82ed-97f086be95f0'
 const otherId = 'other'
@@ -121,4 +121,47 @@ test('today refund N column follows existing summary, preserves known zero and l
   for (const row of [6, 7, 8]) missing.Sheets['总览'][`M${row}`] = sheet[`M${row}`]
   appendTodayRefundColumn(missing, { ...data, overviewRefundActivity: undefined }, stores, '2026-12-01T05:00:00Z')
   assert.deepEqual([missing.Sheets['总览'].N6.v, missing.Sheets['总览'].N7.v, missing.Sheets['总览'].N8.v], ['', '', ''])
+})
+
+test('product preview inserts refund rate below deduction using deduction / orderSales with white daily and teal monthly fills', () => {
+  const { book, data } = previewFixture()
+  const preview = book.Sheets['产品预览']
+  // Mimic real workbook fills on 初始毛利率 row (white daily, teal monthly) and yellow labels.
+  for (const row of Object.keys(preview).filter(k => /^B\d+$/.test(k) && preview[k]?.v === '初始毛利率').map(k => Number(k.slice(1)))) {
+    preview[`C${row}`].s = { numFmt: '0.00%', fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } } }
+    preview[`D${row}`].s = { numFmt: '0.00%', fill: { patternType: 'solid', fgColor: { rgb: 'A8E3DF' } } }
+  }
+  mergeFreshPotatoPreview(book, data, data.stores, data.profitRecords)
+  appendProductPreviewRefundRate(book)
+  const sheet = book.Sheets['产品预览']
+  const starts = Object.keys(sheet).filter(key => /^B\d+$/.test(key) && sheet[key]?.v === '日期')
+    .map(key => Number(key.slice(1))).sort((a, b) => a - b)
+  assert.equal(starts.length, 2)
+  // First block is merged 鲜土豆: orderSales = 150, deduction = 4 -> refundRate = 4 / 150
+  assert.equal(sheet[`B${starts[0] + 9}`].v, '退款扣款')
+  assert.equal(sheet[`B${starts[0] + 10}`].v, '退款率')
+  assert.equal(sheet[`B${starts[0] + 11}`].v, '有效销售额')
+  assert.equal(sheet[`C${starts[0] + 10}`].v, 4 / 150)
+  assert.equal(sheet[`D${starts[0] + 10}`].v, 4 / 150)
+  assert.equal(sheet[`C${starts[0] + 10}`].s.numFmt, '0.00%')
+  assert.equal(sheet[`C${starts[0] + 10}`].s.fill.fgColor.rgb, 'FFFFFF')
+  assert.equal(sheet[`D${starts[0] + 10}`].s.fill.fgColor.rgb, 'A8E3DF')
+  // Second block is 土豆片: orderSales = 100, deduction = 3 -> refundRate = 0.03
+  assert.equal(sheet[`B${starts[1] + 10}`].v, '退款率')
+  assert.equal(sheet[`C${starts[1] + 10}`].v, 0.03)
+  assert.equal(sheet[`D${starts[1] + 10}`].v, 0.03)
+  // Merges grow to cover the extra row in each block (14 rows per block -> span 13).
+  const blockMerges = sheet['!merges'].filter(m => m.s.c === 0 && m.e.c === 0)
+  assert.deepEqual(blockMerges, [
+    { s: { r: starts[0] - 1, c: 0 }, e: { r: starts[0] - 1 + 13, c: 0 } },
+    { s: { r: starts[1] - 1, c: 0 }, e: { r: starts[1] - 1 + 13, c: 0 } },
+  ])
+  assert.match(sheet.A2.v, /退款率=退款扣款÷订单成交额/)
+  // Blank sales or unknown deduction stays blank, never zero.
+  const blankFixture = previewFixture({ other: false, fresh: false })
+  blankFixture.book.Sheets['产品预览'].C5 = { t: 'n', v: 0 }
+  blankFixture.book.Sheets['产品预览'].D13 = { t: 's', v: '' }
+  appendProductPreviewRefundRate(blankFixture.book)
+  assert.equal(blankFixture.book.Sheets['产品预览'].C14.v, '')
+  assert.equal(blankFixture.book.Sheets['产品预览'].D14.v, '')
 })
