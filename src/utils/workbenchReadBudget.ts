@@ -1,8 +1,8 @@
 // Read deadlines only. Progress never changes a draft, write baseline or cloud data.
-export function createWorkbenchReadBudget(controller: AbortController) {
+export function createWorkbenchReadBudget(controller: AbortController, maxMs = 300000) {
   let idle: ReturnType<typeof setTimeout> | undefined
   let disposed = false
-  const maximum = setTimeout(() => controller.abort(new DOMException('完整云端读取超过 300000 ms，备份已保留', 'TimeoutError')), 300000)
+  const maximum = setTimeout(() => controller.abort(new DOMException(`完整云端读取超过 ${maxMs} ms，备份已保留`, 'TimeoutError')), maxMs)
   const progress = () => {
     if (disposed || controller.signal.aborted) return
     clearTimeout(idle)

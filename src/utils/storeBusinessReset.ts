@@ -12,9 +12,10 @@ type Scope = Pick<BusinessData, BusinessField> & { overview?: {
   balances: OverviewRefundActivity['balances']; changes: OverviewRefundActivity['changes']
   openingDate: string | null; openingBalances: OverviewRefundActivity['balances']
 } }
+export type StoreResetScope = string | { throughDate: string } | undefined
 export type StoreBusinessBackup = {
   kind: 'ecom-store-business-backup'; version: 1; createdAt: string; account: string
-  store: { id: string; name: string; clientId: string }; scope: Scope; targetDate?: string
+  store: { id: string; name: string; clientId: string }; scope: Scope; targetDate?: string; throughDate?: string
 }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
@@ -23,41 +24,71 @@ const strings = (value: Record<string, unknown>, keys: string[]) => keys.every(k
 const date = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
 const array = (value: unknown, predicate: (row: Record<string, unknown>) => boolean) => Array.isArray(value) && value.every(row => object(row) && predicate(row))
 
+function normalizeScope(spec?: StoreResetScope): { kind: 'all' } | { kind: 'day'; day: string } | { kind: 'through'; throughDate: string } {
+  if (spec === undefined) return { kind: 'all' }
+  if (typeof spec === 'string') {
+    if (!date(spec)) throw new Error('请选择有效的成交日期。')
+    return { kind: 'day', day: spec }
+  }
+  if (object(spec) && date(spec.throughDate)) return { kind: 'through', throughDate: spec.throughDate }
+  throw new Error('请选择有效的截止日期。')
+}
+function matchDate(day: unknown, normalized: ReturnType<typeof normalizeScope>) {
+  if (normalized.kind === 'all') return true
+  if (typeof day !== 'string' || !date(day)) return false
+  return normalized.kind === 'day' ? day === normalized.day : day <= normalized.throughDate
+}
+export function backupScope(backup: Pick<StoreBusinessBackup, 'targetDate' | 'throughDate'>): StoreResetScope {
+  if (backup.targetDate !== undefined) return backup.targetDate
+  if (backup.throughDate !== undefined) return { throughDate: backup.throughDate }
+  return undefined
+}
+export function describeResetScope(spec?: StoreResetScope) {
+  if (spec === undefined) return '全部日期'
+  if (typeof spec === 'string') return spec
+  return `${spec.throughDate} 及以前`
+}
+
 function storeFor(data: WorkbenchData, storeId: string) {
   const stores = data.stores.filter(row => row.id === storeId)
   if (!storeId || stores.length !== 1) throw new Error('请选择一个有效店铺，不能清理全部店铺。')
   return stores[0]
 }
-function scopeFor(data: WorkbenchData, storeId: string, targetDate?: string): Scope {
+function scopeFor(data: WorkbenchData, storeId: string, spec?: StoreResetScope): Scope {
   storeFor(data, storeId)
-  if (targetDate !== undefined && !date(targetDate)) throw new Error('请选择有效的成交日期。')
+  const normalized = normalizeScope(spec)
   const extended = data as BusinessData
   const scope: Scope = { collectionRecords: [], profitRecords: [] }
   for (const key of fields) {
     const rows = extended[key]
     if (rows !== undefined && !Array.isArray(rows)) throw new Error('经营数据结构异常，已阻止清理。')
-    if (rows !== undefined) (scope as Record<string, unknown>)[key] = rows.filter(row => row.storeId === storeId && (targetDate === undefined || key === 'orderAccountingLedgers' || ('date' in row && row.date === targetDate)))
+    if (rows !== undefined) (scope as Record<string, unknown>)[key] = rows.filter(row => row.storeId === storeId && (normalized.kind === 'all' || key === 'orderAccountingLedgers' || ('date' in row && matchDate(row.date, normalized))))
   }
-  if (targetDate !== undefined && (scope.orderAccountingLedgers?.length || 0) > 1) throw new Error('该店存在重复账本，无法安全地按日期清理。')
-  if (targetDate !== undefined && scope.orderAccountingLedgers) scope.orderAccountingLedgers = scope.orderAccountingLedgers.map(ledger => {
-    const orders = ledger.orders.filter(order => order.date === targetDate)
+  if (normalized.kind !== 'all' && (scope.orderAccountingLedgers?.length || 0) > 1) throw new Error('该店存在重复账本，无法安全地按日期清理。')
+  if (normalized.kind !== 'all' && scope.orderAccountingLedgers) scope.orderAccountingLedgers = scope.orderAccountingLedgers.map(ledger => {
+    const orders = ledger.orders.filter(order => matchDate(order.date, normalized))
     const ids = new Set(orders.map(order => order.id))
-    return { ...ledger, initializedDates: ledger.initializedDates.filter(day => day === targetDate), orders,
+    return { ...ledger, initializedDates: ledger.initializedDates.filter(day => matchDate(day, normalized)), orders,
       refunds: ledger.refunds.filter(row => ids.has(row.orderId)), funds: ledger.funds.filter(row => ids.has(row.orderId)),
-      promotions: ledger.promotions.filter(row => row.date === targetDate) }
+      promotions: ledger.promotions.filter(row => matchDate(row.date, normalized)) }
   }).filter(ledger => ledger.initializedDates.length + ledger.orders.length + ledger.refunds.length + ledger.funds.length + ledger.promotions.length > 0)
   if (extended.overviewRefundActivity !== undefined) {
     const state = getOverviewRefundActivity(data)
     if (!state) throw new Error('退款观察记录版本无法识别，已阻止清理。')
-    scope.overview = { balances: state.balances.filter(row => row.storeId === storeId && (targetDate === undefined || row.orderDate === targetDate)), changes: state.changes.filter(row => row.storeId === storeId && (targetDate === undefined || row.orderDate === targetDate)), openingDate: state.dayOpening?.date || null, openingBalances: (state.dayOpening?.balances || []).filter(row => row.storeId === storeId && (targetDate === undefined || row.orderDate === targetDate)) }
+    scope.overview = {
+      balances: state.balances.filter(row => row.storeId === storeId && matchDate(row.orderDate, normalized)),
+      changes: state.changes.filter(row => row.storeId === storeId && matchDate(row.orderDate, normalized)),
+      openingDate: state.dayOpening?.date || null,
+      openingBalances: (state.dayOpening?.balances || []).filter(row => row.storeId === storeId && matchDate(row.orderDate, normalized)),
+    }
   }
   return scope
 }
 function datesInScope(scope: Scope) {
   return [...new Set([...scope.collectionRecords.map(row => row.date), ...scope.profitRecords.map(row => row.date), ...(scope.orderAccountingLedgers || []).flatMap(row => [...row.initializedDates, ...row.orders.map(order => order.date), ...row.promotions.map(promotion => promotion.date)]), ...(scope.linkSalesOrders || []).flatMap(row => row.date ? [row.date] : []), ...(scope.linkSalesPromotions || []).map(row => row.date), ...(scope.profitBaselines || []).map(row => row.date), ...(scope.overview?.balances || []).map(row => row.orderDate), ...(scope.overview?.changes || []).map(row => row.orderDate), ...(scope.overview?.openingBalances || []).map(row => row.orderDate)])].filter(date).sort()
 }
-export function storeBusinessSummary(data: WorkbenchData, storeId: string, targetDate?: string) {
-  const scope = scopeFor(data, storeId, targetDate)
+export function storeBusinessSummary(data: WorkbenchData, storeId: string, spec?: StoreResetScope) {
+  const scope = scopeFor(data, storeId, spec)
   const ledgers = scope.orderAccountingLedgers || []
   const dates = datesInScope(scope)
   const counts = {
@@ -67,20 +98,32 @@ export function storeBusinessSummary(data: WorkbenchData, storeId: string, targe
     observations: (scope.overview?.balances.length || 0) + (scope.overview?.changes.length || 0) + (scope.overview?.openingBalances.length || 0),
     profitBaselines: scope.profitBaselines?.length || 0,
   }
-  return { counts, start: dates[0] || null, end: dates.at(-1) || null, hasData: Object.values(counts).some(value => value > 0) }
+  const totalRows = counts.collections + counts.profits + counts.orders + counts.refunds + counts.funds + counts.promotionDays + counts.linkOrders + counts.linkPromotions + counts.profitBaselines
+  return { counts, totalRows, start: dates[0] || null, end: dates.at(-1) || null, hasData: Object.values(counts).some(value => value > 0) }
 }
 export function storeBusinessDates(data: WorkbenchData, storeId: string) {
   return datesInScope(scopeFor(data, storeId)).reverse()
 }
-export function createStoreBusinessBackup(data: WorkbenchData, storeId: string, account: string, createdAt: string, targetDate?: string): StoreBusinessBackup {
+export function createStoreBusinessBackup(data: WorkbenchData, storeId: string, account: string, createdAt: string, spec?: StoreResetScope): StoreBusinessBackup {
   const store = storeFor(data, storeId)
+  const normalized = normalizeScope(spec)
   if (!account || !Number.isFinite(Date.parse(createdAt))) throw new Error('账号或备份时间无效。')
-  return JSON.parse(JSON.stringify({ kind: 'ecom-store-business-backup', version: 1, createdAt, account, store: { id: store.id, name: store.name, clientId: store.clientId }, ...(targetDate === undefined ? {} : { targetDate }), scope: scopeFor(data, storeId, targetDate) }))
+  return JSON.parse(JSON.stringify({
+    kind: 'ecom-store-business-backup',
+    version: 1,
+    createdAt,
+    account,
+    store: { id: store.id, name: store.name, clientId: store.clientId },
+    ...(normalized.kind === 'day' ? { targetDate: normalized.day } : normalized.kind === 'through' ? { throughDate: normalized.throughDate } : {}),
+    scope: scopeFor(data, storeId, spec),
+  }))
 }
 export function validateStoreBusinessBackup(value: unknown): asserts value is StoreBusinessBackup {
   if (!object(value) || value.kind !== 'ecom-store-business-backup' || value.version !== 1 || !strings(value, ['createdAt', 'account']) || !Number.isFinite(Date.parse(String(value.createdAt))) || !object(value.store) || !strings(value.store, ['id', 'name', 'clientId']) || !object(value.scope)) throw new Error('不是本系统的单店经营备份，不能恢复。')
   const id = value.store.id
+  if (value.targetDate !== undefined && value.throughDate !== undefined) throw new Error('备份日期范围冲突，不能恢复。')
   if (value.targetDate !== undefined && !date(value.targetDate)) throw new Error('备份成交日期无效，不能恢复。')
+  if (value.throughDate !== undefined && !date(value.throughDate)) throw new Error('备份截止日期无效，不能恢复。')
   const owned = (row: Record<string, unknown>) => row.storeId === id
   const scope = value.scope
   const fail = () => { throw new Error('备份记录缺字段、金额无效或混入其他店铺，已阻止恢复。') }
@@ -95,15 +138,16 @@ export function validateStoreBusinessBackup(value: unknown): asserts value is St
     const balance = (row: Record<string, unknown>) => owned(row) && date(row.orderDate) && numeric(row, ['amount'], true)
     if (!object(overview) || !array(overview.balances, balance) || !array(overview.openingBalances, balance) || (overview.openingDate !== null && !date(overview.openingDate)) || !array(overview.changes, row => owned(row) && strings(row, ['id','observedAt']) && date(row.date) && date(row.orderDate) && numeric(row, ['before','after','amount']))) fail()
   }
-  if (value.targetDate !== undefined) {
-    const day = value.targetDate
+  const spec = backupScope(value as Pick<StoreBusinessBackup, 'targetDate' | 'throughDate'>)
+  const normalized = normalizeScope(spec)
+  if (normalized.kind !== 'all') {
     const selectedScope = scope as Scope
-    const datedRowsMatch = [selectedScope.collectionRecords, selectedScope.profitRecords, selectedScope.linkSalesOrders || [], selectedScope.linkSalesPromotions || [], selectedScope.profitBaselines || []].every(rows => rows.every(row => row.date === day))
+    const datedRowsMatch = [selectedScope.collectionRecords, selectedScope.profitRecords, selectedScope.linkSalesOrders || [], selectedScope.linkSalesPromotions || [], selectedScope.profitBaselines || []].every(rows => rows.every(row => matchDate(row.date, normalized)))
     const ledgersMatch = (selectedScope.orderAccountingLedgers || []).length <= 1 && (selectedScope.orderAccountingLedgers || []).every(ledger => {
       const ids = new Set(ledger.orders.map(order => order.id))
-      return ledger.initializedDates.every(value => value === day) && ledger.orders.every(row => row.date === day) && ledger.promotions.every(row => row.date === day) && ledger.refunds.every(row => ids.has(row.orderId)) && ledger.funds.every(row => ids.has(row.orderId))
+      return ledger.initializedDates.every(day => matchDate(day, normalized)) && ledger.orders.every(row => matchDate(row.date, normalized)) && ledger.promotions.every(row => matchDate(row.date, normalized)) && ledger.refunds.every(row => ids.has(row.orderId)) && ledger.funds.every(row => ids.has(row.orderId))
     })
-    const overviewMatches = [selectedScope.overview?.balances || [], selectedScope.overview?.changes || [], selectedScope.overview?.openingBalances || []].every(rows => rows.every(row => row.orderDate === day))
+    const overviewMatches = [selectedScope.overview?.balances || [], selectedScope.overview?.changes || [], selectedScope.overview?.openingBalances || []].every(rows => rows.every(row => matchDate(row.orderDate, normalized)))
     if (!datedRowsMatch || !ledgersMatch || !overviewMatches) fail()
   }
 }
@@ -114,25 +158,25 @@ function confirmStore(data: WorkbenchData, backup: StoreBusinessBackup, account:
   if (confirmation !== store.name) throw new Error('请输入当前店铺完整名称确认。')
 }
 export function backupMatchesStore(data: WorkbenchData, backup: StoreBusinessBackup) {
-  return sameStoredDocument(scopeFor(data, backup.store.id, backup.targetDate), backup.scope) && data.stores.find(row => row.id === backup.store.id)?.name === backup.store.name
+  return sameStoredDocument(scopeFor(data, backup.store.id, backupScope(backup)), backup.scope) && data.stores.find(row => row.id === backup.store.id)?.name === backup.store.name
 }
 export function resetStoreBusiness(data: WorkbenchData, backup: StoreBusinessBackup, account: string, confirmation: string): WorkbenchData {
   confirmStore(data, backup, account, confirmation)
   if (!backupMatchesStore(data, backup)) throw new Error('暂存期间该店数据发生变化，未清空数据，请重试。')
   const id = backup.store.id, next = { ...data } as BusinessData
-  if (backup.targetDate !== undefined) {
-    const day = backup.targetDate
+  const normalized = normalizeScope(backupScope(backup))
+  if (normalized.kind !== 'all') {
     for (const key of fields) {
       if (key === 'orderAccountingLedgers' || next[key] === undefined) continue
-      (next as unknown as Record<string, unknown>)[key] = next[key]!.filter(row => row.storeId !== id || row.date !== day)
+      (next as unknown as Record<string, unknown>)[key] = next[key]!.filter(row => row.storeId !== id || !matchDate(row.date, normalized))
     }
     if (next.orderAccountingLedgers) next.orderAccountingLedgers = next.orderAccountingLedgers.map(ledger => {
       if (ledger.storeId !== id) return ledger
-      const ids = new Set(ledger.orders.filter(order => order.date === day).map(order => order.id))
-      return { ...ledger, initializedDates: ledger.initializedDates.filter(value => value !== day), orders: ledger.orders.filter(order => order.date !== day), refunds: ledger.refunds.filter(row => !ids.has(row.orderId)), funds: ledger.funds.filter(row => !ids.has(row.orderId)), promotions: ledger.promotions.filter(row => row.date !== day) }
+      const ids = new Set(ledger.orders.filter(order => matchDate(order.date, normalized)).map(order => order.id))
+      return { ...ledger, initializedDates: ledger.initializedDates.filter(value => !matchDate(value, normalized)), orders: ledger.orders.filter(order => !matchDate(order.date, normalized)), refunds: ledger.refunds.filter(row => !ids.has(row.orderId)), funds: ledger.funds.filter(row => !ids.has(row.orderId)), promotions: ledger.promotions.filter(row => !matchDate(row.date, normalized)) }
     }).filter(ledger => ledger.storeId !== id || ledger.initializedDates.length + ledger.orders.length + ledger.refunds.length + ledger.funds.length + ledger.promotions.length > 0)
     const state = getOverviewRefundActivity(data)
-    if (state) next.overviewRefundActivity = { ...state, balances: state.balances.filter(row => row.storeId !== id || row.orderDate !== day), changes: state.changes.filter(row => row.storeId !== id || row.orderDate !== day), ...(state.dayOpening ? { dayOpening: { ...state.dayOpening, balances: state.dayOpening.balances.filter(row => row.storeId !== id || row.orderDate !== day) } } : {}) }
+    if (state) next.overviewRefundActivity = { ...state, balances: state.balances.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)), changes: state.changes.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)), ...(state.dayOpening ? { dayOpening: { ...state.dayOpening, balances: state.dayOpening.balances.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)) } } : {}) }
     return next
   }
   for (const key of fields) if (next[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = next[key]!.filter(row => row.storeId !== id)
@@ -143,14 +187,16 @@ export function resetStoreBusiness(data: WorkbenchData, backup: StoreBusinessBac
 export function restoreStoreBusiness(data: WorkbenchData, backup: StoreBusinessBackup, account: string, confirmation: string, now: string): WorkbenchData {
   confirmStore(data, backup, account, confirmation)
   const id = backup.store.id
-  if (storeBusinessSummary(data, id, backup.targetDate).hasData) throw new Error('该店对应日期已有经营数据，不能覆盖恢复；请先核对，避免覆盖重传后的新数据。')
+  const spec = backupScope(backup)
+  const normalized = normalizeScope(spec)
+  if (storeBusinessSummary(data, id, spec).hasData) throw new Error('该店对应日期已有经营数据，不能覆盖恢复；请先核对，避免覆盖重传后的新数据。')
   const next = { ...data } as BusinessData
   for (const key of fields) {
     if (key === 'orderAccountingLedgers' || backup.scope[key] === undefined) continue
     (next as unknown as Record<string, unknown>)[key] = [...(next[key] || []), ...backup.scope[key]!]
   }
   if (backup.scope.orderAccountingLedgers) {
-    if (backup.targetDate === undefined) next.orderAccountingLedgers = [...(next.orderAccountingLedgers || []), ...backup.scope.orderAccountingLedgers]
+    if (normalized.kind === 'all') next.orderAccountingLedgers = [...(next.orderAccountingLedgers || []), ...backup.scope.orderAccountingLedgers]
     else {
       const savedLedger = backup.scope.orderAccountingLedgers[0]
       if (savedLedger) {
@@ -164,7 +210,7 @@ export function restoreStoreBusiness(data: WorkbenchData, backup: StoreBusinessB
   {
     const state = getOverviewRefundActivity(data), today = overviewDay(now)
     const observed = getOverviewRefundActivity(observeOverviewRefunds(next, now))!
-    const balances = observed.balances.filter(row => row.storeId === id && (backup.targetDate === undefined || row.orderDate === backup.targetDate))
+    const balances = observed.balances.filter(row => row.storeId === id && matchDate(row.orderDate, normalized))
     // Restore display observations only. On a later day, rebaseline restored
     // balances so restoring a backup cannot masquerade as new refunds.
     const opening = state?.dayOpening?.date === today ? state.dayOpening : { date: today, observedAt: now, partial: true, balances: state?.balances || observed.balances.filter(row => row.storeId !== id) }

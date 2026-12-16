@@ -251,6 +251,7 @@ export function buildClientBriefWorkbook(
   data: WorkbenchData,
   options: SettlementExportOptions,
   now = new Date().toISOString(),
+  extra?: { complete?: boolean },
 ) {
   const client = data.clients.find(item => item.id === options.clientId)
   if (!client) throw new Error('请选择有效的甲方后再导出')
@@ -766,7 +767,10 @@ export function buildClientBriefWorkbook(
     r1 += 1
   } else {
     rh1[r1] = { hpt: 24 }
-    setCell(ws1, r1, 0, `${lastDate} 暂无可展示的规格明细记录`, { font: { name: 'Microsoft YaHei', sz: 9.5, color: { rgb: C.muted } }, fill: { patternType: 'solid', fgColor: { rgb: C.stripe } }, border })
+    const emptySpecText = extra?.complete === false
+      ? '轻量秒开模式暂不含逐单规格明细；如需查看最新日规格销量，请在「经营结算」加载完成后导出。'
+      : `${lastDate} 暂无可展示的规格明细记录`
+    setCell(ws1, r1, 0, emptySpecText, { font: { name: 'Microsoft YaHei', sz: 9.5, color: { rgb: C.muted } }, fill: { patternType: 'solid', fgColor: { rgb: C.stripe } }, border })
     for (let c = 1; c <= MAX_C1; c++) setCell(ws1, r1, c, '', { fill: { patternType: 'solid', fgColor: { rgb: C.stripe } }, border })
     merges1.push({ s: { r: r1, c: 0 }, e: { r: r1, c: MAX_C1 } })
     r1 += 1
@@ -1110,8 +1114,9 @@ export function exportClientBriefWorkbook(
   data: WorkbenchData,
   options: SettlementExportOptions,
   now = new Date().toISOString(),
+  extra?: { complete?: boolean },
 ) {
-  const { workbook, filename } = buildClientBriefWorkbook(data, options, now)
+  const { workbook, filename } = buildClientBriefWorkbook(data, options, now, extra)
   XLSX.writeFile(workbook, filename)
   return filename
 }
