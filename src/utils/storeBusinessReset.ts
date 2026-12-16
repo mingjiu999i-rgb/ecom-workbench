@@ -49,6 +49,21 @@ export function describeResetScope(spec?: StoreResetScope) {
   return `${spec.throughDate} 及以前`
 }
 
+// Swap-with-tail removal keeps unaffected rows at their exact array index (`position`)
+// so diffWorkbenchRows emits at most 2*k changes instead of shifting O(N) surviving rows.
+function compactRemove<T>(list: T[], shouldRemove: (item: T) => boolean): T[] {
+  const result = list.slice()
+  let index = 0
+  while (index < result.length) {
+    if (shouldRemove(result[index])) {
+      while (result.length - 1 > index && shouldRemove(result[result.length - 1])) result.pop()
+      if (index === result.length - 1) result.pop()
+      else { result[index] = result.pop()!; index += 1 }
+    } else index += 1
+  }
+  return result
+}
+
 function storeFor(data: WorkbenchData, storeId: string) {
   const stores = data.stores.filter(row => row.id === storeId)
   if (!storeId || stores.length !== 1) throw new Error('请选择一个有效店铺，不能清理全部店铺。')
@@ -168,18 +183,33 @@ export function resetStoreBusiness(data: WorkbenchData, backup: StoreBusinessBac
   if (normalized.kind !== 'all') {
     for (const key of fields) {
       if (key === 'orderAccountingLedgers' || next[key] === undefined) continue
-      (next as unknown as Record<string, unknown>)[key] = next[key]!.filter(row => row.storeId !== id || !matchDate(row.date, normalized))
+      const remove = (row: { storeId: string; date?: string | null }) => row.storeId === id && matchDate(row.date, normalized)
+      ;(next as unknown as Record<string, unknown>)[key] = key === 'linkSalesOrders'
+        ? compactRemove(next[key] as Array<{ storeId: string; date?: string | null }>, remove)
+        : next[key]!.filter(row => !remove(row))
     }
     if (next.orderAccountingLedgers) next.orderAccountingLedgers = next.orderAccountingLedgers.map(ledger => {
       if (ledger.storeId !== id) return ledger
       const ids = new Set(ledger.orders.filter(order => matchDate(order.date, normalized)).map(order => order.id))
-      return { ...ledger, initializedDates: ledger.initializedDates.filter(value => !matchDate(value, normalized)), orders: ledger.orders.filter(order => !matchDate(order.date, normalized)), refunds: ledger.refunds.filter(row => !ids.has(row.orderId)), funds: ledger.funds.filter(row => !ids.has(row.orderId)), promotions: ledger.promotions.filter(row => !matchDate(row.date, normalized)) }
+      return {
+        ...ledger,
+        initializedDates: ledger.initializedDates.filter(value => !matchDate(value, normalized)),
+        orders: compactRemove(ledger.orders, order => matchDate(order.date, normalized)),
+        refunds: compactRemove(ledger.refunds, row => ids.has(row.orderId)),
+        funds: compactRemove(ledger.funds, row => ids.has(row.orderId)),
+        promotions: ledger.promotions.filter(row => !matchDate(row.date, normalized)),
+      }
     }).filter(ledger => ledger.storeId !== id || ledger.initializedDates.length + ledger.orders.length + ledger.refunds.length + ledger.funds.length + ledger.promotions.length > 0)
     const state = getOverviewRefundActivity(data)
     if (state) next.overviewRefundActivity = { ...state, balances: state.balances.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)), changes: state.changes.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)), ...(state.dayOpening ? { dayOpening: { ...state.dayOpening, balances: state.dayOpening.balances.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)) } } : {}) }
     return next
   }
-  for (const key of fields) if (next[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = next[key]!.filter(row => row.storeId !== id)
+  for (const key of fields) {
+    if (next[key] === undefined) continue
+    ;(next as unknown as Record<string, unknown>)[key] = key === 'linkSalesOrders'
+      ? compactRemove(next[key] as Array<{ storeId: string }>, row => row.storeId === id)
+      : next[key]!.filter(row => row.storeId !== id)
+  }
   const state = getOverviewRefundActivity(data)
   if (state) next.overviewRefundActivity = { ...state, balances: state.balances.filter(row => row.storeId !== id), changes: state.changes.filter(row => row.storeId !== id), ...(state.dayOpening ? { dayOpening: { ...state.dayOpening, balances: state.dayOpening.balances.filter(row => row.storeId !== id) } } : {}) }
   return next
