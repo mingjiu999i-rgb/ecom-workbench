@@ -60,6 +60,12 @@ async function readFullRows(transport: RowTransport, signal?: AbortSignal, concu
     : []
   appendRows(rows, metadata)
   const scopes = metadata.map(row => row.record_key), knownScopes = new Set(scopes)
+  const linkStoreIds = scopes.map(scope => {
+    try {
+      const parsed = JSON.parse(scope)
+      return Array.isArray(parsed) && parsed.length === 1 && typeof parsed[0] === 'string' && parsed[0] ? parsed[0] : ''
+    } catch { return '' }
+  }).filter(Boolean)
   const ledgerCollections = new Set(['ledger.orders', 'ledger.refunds', 'ledger.funds', 'ledger.promotions'])
   async function readScope(collection: string, scope: string, first: boolean) {
     // Codec identities are nonempty JSON arrays; '' cannot skip a real key.
@@ -82,13 +88,53 @@ async function readFullRows(transport: RowTransport, signal?: AbortSignal, concu
       cursor = next
     }
   }
+  async function readLinkSalesPartition(index: number) {
+    const collection = 'a:linkSalesOrders'
+    let cursor: string[] | null = index === 0 ? null : [collection, '', `[${JSON.stringify(linkStoreIds[index])},`]
+    const laterStores = new Set(linkStoreIds.slice(index + 1))
+    const own: StoredRow[] = []
+    for (;;) {
+      signal?.throwIfAborted()
+      const page = await transport.collectionPage!(collection, cursor, signal)
+      if (!page.length) return own
+      let crossed = false
+      for (const row of page) {
+        if (row.collection !== collection) throw new Error('Orphan or incompatible link sales row')
+        if (laterStores.size > 0 && row.store_id != null && laterStores.has(row.store_id)) { crossed = true; break }
+        own.push(row)
+      }
+      if (crossed) return own
+      const next = cursorOf(page[page.length - 1])
+      if (JSON.stringify(next) === JSON.stringify(cursor)) throw new Error('Row pagination did not advance')
+      cursor = next
+    }
+  }
+  const contiguousPositions = (list: StoredRow[]) => {
+    const seen = new Uint8Array(list.length)
+    const keys = new Set<string>()
+    for (const row of list) {
+      if (!Number.isInteger(row.position) || row.position < 0 || row.position >= list.length || seen[row.position]) return false
+      if (keys.has(row.record_key)) return false
+      seen[row.position] = 1
+      keys.add(row.record_key)
+    }
+    return true
+  }
+  const noPrefixCollision = linkStoreIds.every((id, i) => linkStoreIds.every((other, j) => i === j || !other.startsWith(id)))
+  const partitionLinkSales = collections.includes('a:linkSalesOrders') && linkStoreIds.length >= 2 && new Set(linkStoreIds).size === linkStoreIds.length && noPrefixCollision
+  const linkSalesParts: StoredRow[] = []
   const jobs: (() => Promise<StoredRow[]>)[] = []
   // Start large independent histories early, under the same global 4-RPC cap.
   const priority = ['a:linkSalesOrders', 'ledger.funds', 'ledger.orders', 'ledger.refunds']
   const ordered = [...priority.filter(value => collections.includes(value)), ...collections.filter(value => !priority.includes(value))]
   for (const collection of ordered) {
     if (collection === metadataCollection) continue
-    if (ledgerCollections.has(collection) && scopes.length) {
+    if (collection === 'a:linkSalesOrders' && partitionLinkSales) {
+      linkStoreIds.forEach((_, index) => jobs.push(async () => {
+        appendRows(linkSalesParts, await readLinkSalesPartition(index))
+        return []
+      }))
+    } else if (ledgerCollections.has(collection) && scopes.length) {
       scopes.forEach((scope, index) => jobs.push(() => readScope(collection, scope, index === 0)))
     } else jobs.push(() => readPages(after => transport.collectionPage!(collection, after, signal), signal))
   }
@@ -101,6 +147,13 @@ async function readFullRows(transport: RowTransport, signal?: AbortSignal, concu
     }
   })
   await Promise.all(workers)
+  if (partitionLinkSales) {
+    if (contiguousPositions(linkSalesParts)) {
+      appendRows(rows, linkSalesParts)
+    } else {
+      appendRows(rows, await readPages(after => transport.collectionPage!('a:linkSalesOrders', after, signal), signal))
+    }
+  }
   return rows
 }
 
