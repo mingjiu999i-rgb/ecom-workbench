@@ -19,6 +19,7 @@ interface WorkbenchContextValue {
   writeHydrationPages: number
   userEmail: string
   signOut: () => Promise<void>
+  updatePassword: (password: string) => Promise<{ ok: boolean; error?: string }>
   syncStatus: SyncStatus
   syncSession: SyncSession
   syncError: string
@@ -357,7 +358,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     {differences.length > 0 && <ul className="recovery-differences" aria-label="本机与云端差异">{differences.map(item => <li key={item.key}><strong>{item.label}</strong><span>{item.localCount != null || item.cloudCount != null ? `本机 ${item.localCount ?? '未记录'} 条 / 云端 ${item.cloudCount ?? '未记录'} 条，内容不同` : '保存内容或字段不同'}</span></li>)}</ul>}
     {recoveryIssue && <p className="recovery-error" role="alert">{recoveryIssue}</p>}
     {loadDetail && <details><summary>查看读取错误详情</summary><pre>{loadDetail}</pre></details>}
-    <div className="draft-recovery-actions"><button className="button secondary" onClick={() => downloadWorkbenchBackup(recovery.data)}>导出本机备份</button>{!data && !cloudLoading && <button className="button secondary" disabled={resolving} onClick={() => setLoadAttempt(attempt => attempt + 1)}>重新读取云端</button>}<button className="button secondary" disabled={resolving || cloudLoading || !data || !complete} onClick={() => { if (!window.confirm('恢复会用这份本机备份替换云端工作台内容。请确认已核对差异，建议先导出备份。确定恢复吗？')) return; const value = recovery.data; dataRef.current = value; setData(value); completeRef.current = true; setComplete(true); setLoadError(''); setRecovery(null); syncRef.current?.enqueue(value) }}>恢复本机修改并同步</button>{data && complete && <button className="button secondary" disabled={resolving} onClick={async () => { setResolving(true); setRecoveryIssue(''); const resolved = await syncRef.current?.clearResolvedDraft(recovery.id, 'kept-cloud'); if (resolved) setRecovery(null); else setRecoveryIssue('无法记录选择或清理本机备份，备份仍保留。请导出后重试，不会悄悄丢弃修改。'); setResolving(false) }}>{resolving ? '正在记录选择…' : '保留云端并清理本机备份'}</button>}</div></div>
+    <div className="draft-recovery-actions"><button className="button secondary" onClick={() => downloadWorkbenchBackup(recovery.data)}>导出本机备份</button>{!data && !cloudLoading && <button className="button secondary" disabled={resolving} onClick={() => setLoadAttempt(attempt => attempt + 1)}>重新读取云端</button>}{!data && !cloudLoading && <button className="button secondary" disabled={resolving} onClick={async () => { if (!window.confirm('确认放弃这份未同步的本机草稿，直接按云端最新数据重新打开工作台吗？\n\n建议先点击左侧「导出本机备份」留存；此操作只清理本机浏览器里的未同步草稿，不会修改云端数据。')) return; setResolving(true); setRecoveryIssue(''); const resolved = await syncRef.current?.clearResolvedDraft(recovery.id, 'kept-cloud'); if (resolved) { setRecovery(null); setLoadAttempt(attempt => attempt + 1) } else setRecoveryIssue('无法清理本机备份，备份仍保留。请导出后重试。'); setResolving(false) }}>{resolving ? '正在清理草稿…' : '放弃本机草稿并重新加载'}</button>}<button className="button secondary" disabled={resolving || cloudLoading || !data || !complete} onClick={() => { if (!window.confirm('恢复会用这份本机备份替换云端工作台内容。请确认已核对差异，建议先导出备份。确定恢复吗？')) return; const value = recovery.data; dataRef.current = value; setData(value); completeRef.current = true; setComplete(true); setLoadError(''); setRecovery(null); syncRef.current?.enqueue(value) }}>恢复本机修改并同步</button>{data && complete && <button className="button secondary" disabled={resolving} onClick={async () => { setResolving(true); setRecoveryIssue(''); const resolved = await syncRef.current?.clearResolvedDraft(recovery.id, 'kept-cloud'); if (resolved) setRecovery(null); else setRecoveryIssue('无法记录选择或清理本机备份，备份仍保留。请导出后重试，不会悄悄丢弃修改。'); setResolving(false) }}>{resolving ? '正在记录选择…' : '保留云端并清理本机备份'}</button>}</div></div>
   if (syncReview && data) {
     const changed = recoveryDifferences(data, syncReview.cloud.storedData)
     return <div className="state-page"><Cloud size={30} /><strong>核对本机修改与云端</strong>
@@ -384,6 +385,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     writeHydrationPages,
     userEmail: session.user.email || '已登录',
     signOut: async () => { await supabase.auth.signOut() },
+    updatePassword: async (password: string) => {
+      if (password.length < 6) return { ok: false, error: '密码长度至少需要 6 位' }
+      const { error: authError } = await supabase.auth.updateUser({ password })
+      if (authError) return { ok: false, error: authError.message }
+      return { ok: true }
+    },
     syncStatus: syncState.status,
     syncSession: syncState.session,
     syncError: syncState.error?.message || '',
@@ -410,22 +417,47 @@ export function downloadWorkbenchBackup(value: WorkbenchData) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+function friendlyAuthError(message: string) {
+  const lower = message.toLowerCase()
+  if (lower.includes('rate limit')) return '发信次数已达小时上限（免费通道每小时 2 封），请切换「密码登录」或约 1 小时后重试。'
+  if (lower.includes('invalid login credentials')) return '邮箱或密码不正确；首次使用密码登录请先通过「邮箱链接登录」进入工作台，在左下角设置登录密码。'
+  return message
+}
+
 function AuthScreen() {
+  const [authMode, setAuthMode] = useState<'password' | 'link'>('password')
   const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState('')
-  const sendLink = async (event: FormEvent) => {
+  const submitAuth = async (event: FormEvent) => {
     event.preventDefault()
     setSending(true)
     setError('')
-    const { error: authError } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } })
+    if (authMode === 'password') {
+      const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
+      setSending(false)
+      if (authError) setError(friendlyAuthError(authError.message))
+      return
+    }
+    const { error: authError } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: window.location.origin } })
     setSending(false)
-    if (authError) setError(authError.message); else setSent(true)
+    if (authError) setError(friendlyAuthError(authError.message)); else setSent(true)
   }
   return <div className="auth-page"><section className="auth-card">
     <div className="auth-mark"><Cloud size={22} /></div><span className="eyebrow">ECOM OPS · CLOUD</span><h1>登录运营工作台</h1><p>使用同一邮箱登录 Windows 和 Mac，即可访问同一份经营数据。</p>
-    {sent ? <div className="auth-success"><Mail size={22} /><strong>登录链接已发送</strong><span>请打开邮箱中的链接完成登录。</span><button className="text-button" onClick={() => setSent(false)}>更换邮箱</button></div> : <form onSubmit={sendLink}><label className="field"><span>邮箱地址</span><input type="email" required autoFocus value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" /></label>{error && <div className="form-error">{error}</div>}<button className="button primary auth-submit" disabled={sending}>{sending ? <LoaderCircle className="spin" size={17} /> : <LockKeyhole size={17} />}{sending ? '正在发送…' : '发送登录链接'}</button></form>}
+    {!sent && <div className="auth-tabs" role="tablist" aria-label="登录方式">
+      <button type="button" role="tab" aria-selected={authMode === 'password'} className={authMode === 'password' ? 'active' : ''} onClick={() => { setAuthMode('password'); setError('') }}>密码登录（免发邮件）</button>
+      <button type="button" role="tab" aria-selected={authMode === 'link'} className={authMode === 'link' ? 'active' : ''} onClick={() => { setAuthMode('link'); setError('') }}>邮箱链接登录</button>
+    </div>}
+    {sent ? <div className="auth-success"><Mail size={22} /><strong>登录链接已发送</strong><span>请打开邮箱中的链接完成登录。</span><button className="text-button" onClick={() => setSent(false)}>返回登录</button></div> : <form onSubmit={submitAuth}>
+      <label className="field"><span>邮箱地址</span><input type="email" required autoFocus value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" /></label>
+      {authMode === 'password' && <label className="field" style={{ marginTop: 12 }}><span>登录密码</span><input type="password" required minLength={6} autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="请输入已设置的登录密码" /></label>}
+      {authMode === 'password' && <p className="auth-hint">首次使用密码登录？请先切到「邮箱链接登录」进入工作台，在左下角点「设置登录密码」后即可永久免邮件秒登。</p>}
+      {error && <div className="form-error">{error}</div>}
+      <button className="button primary auth-submit" disabled={sending}>{sending ? <LoaderCircle className="spin" size={17} /> : <LockKeyhole size={17} />}{sending ? (authMode === 'password' ? '正在登录…' : '正在发送…') : (authMode === 'password' ? '立即登录' : '发送登录链接')}</button>
+    </form>}
     <div className="auth-foot"><LockKeyhole size={13} />数据仅对当前账号可见</div>
   </section></div>
 }
