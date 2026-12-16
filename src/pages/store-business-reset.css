@@ -4,4 +4,11 @@
 .store-reset-actions form{display:grid;gap:16px;margin-top:20px;justify-items:start}.store-reset-actions form .field{width:min(100%,520px)}.store-reset-check{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.8;color:#526174}.store-reset-check input{width:16px;height:16px;margin-top:4px}
 .store-reset-alert,.store-reset-message{border-radius:9px;padding:14px 18px;line-height:1.8;font-size:13px}.store-reset-alert{background:#fff5f3;border:1px solid #efcfc6;color:#a04432}.store-reset-message{background:#eef5ff;border:1px solid #d2e3f9;color:#285b96}.store-reset-danger-button{background:#b94436;color:white;border:1px solid #b94436}.store-reset-danger-button:hover{background:#a8382c}.store-reset-danger-button:disabled{opacity:.4;cursor:not-allowed}.store-reset-danger{color:#b94436!important}
 .store-reset-entry{padding:12px 18px;border:1px solid #eadfd8;border-radius:9px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fffaf7;font-size:12px;color:#806b5b}
+.store-reset-modes{display:flex;flex-wrap:wrap;gap:8px;grid-column:1 / -1}
+.store-reset-mode{min-height:36px;padding:7px 14px;border:1px solid #d5deea;border-radius:8px;background:#f8fafc;color:#475569;font-size:13px;font-weight:500;cursor:pointer}
+.store-reset-mode.active{border-color:#315efb;background:#eef3ff;color:#1e40af;font-weight:600}
+.store-reset-presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.store-reset-preset{padding:5px 10px;border:1px solid #d5deea;border-radius:6px;background:white;color:#334155;font-size:12px;cursor:pointer}
+.store-reset-preset.active{border-color:#b94436;background:#fff5f3;color:#a04432;font-weight:600}
+.store-reset-caution{margin-top:12px;border-radius:8px;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12.5px;line-height:1.7}
 @media(max-width:800px){.store-reset-selection{grid-template-columns:1fr}.store-reset-scope dl{grid-template-columns:repeat(2,minmax(0,1fr))}.store-reset-page .panel{padding:18px}.store-reset-entry{align-items:flex-start;flex-direction:column}}

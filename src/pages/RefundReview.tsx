@@ -1,8 +1,10 @@
-import { ArrowRight, ChevronLeft, ChevronRight, Info } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, FileSpreadsheet, Info } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Modal } from '../components/Overlay'
 import { usePerformanceBaselines } from '../components/usePerformanceBaselines'
 import { useWorkbench } from '../store/workbench'
+import { exportClientBriefWorkbook } from '../utils/clientBriefWorkbook'
 import { shiftDate } from '../utils/performanceSummary'
 import { parseStoreOrder, storeOrderKey, type StoreOrderPreference } from '../utils/storeOrder'
 import {
@@ -82,7 +84,7 @@ function storeTags(row: StoreSnapshotRow, mode: SnapshotMode) {
 }
 
 export function RefundReview() {
-  const { data } = useWorkbench()
+  const { data, complete } = useWorkbench()
   const initial = usePerformanceBaselines()
   const navigate = useNavigate()
   const chartData = useMemo(() => ({ ...data, profitBaselines: initial.rows }), [data, initial.rows])
@@ -98,6 +100,34 @@ export function RefundReview() {
   const [sortBy, setSortBy] = useState<SnapshotSortBy>('default')
   const [showPaused, setShowPaused] = useState(false)
   const [showFormula, setShowFormula] = useState(false)
+  const [briefOpen, setBriefOpen] = useState(false)
+  const [briefClientId, setBriefClientId] = useState('')
+  const [briefStart, setBriefStart] = useState('')
+  const [briefEnd, setBriefEnd] = useState('')
+  const [briefError, setBriefError] = useState('')
+
+  const openBriefModal = () => {
+    setBriefClientId(clientId || data.clients[0]?.id || '')
+    setBriefStart('')
+    setBriefEnd('')
+    setBriefError('')
+    setBriefOpen(true)
+  }
+
+  const runBriefExport = () => {
+    setBriefError('')
+    try {
+      exportClientBriefWorkbook(
+        data,
+        { clientId: briefClientId, startDate: briefStart || undefined, endDate: briefEnd || undefined },
+        undefined,
+        { complete },
+      )
+      setBriefOpen(false)
+    } catch (cause) {
+      setBriefError(cause instanceof Error ? cause.message : '甲方简版日报导出失败')
+    }
+  }
 
   const activeSingleDate = singleDate || defaultDay
   const storeOrder = useMemo(() => readStoreOrder(), [])
@@ -134,6 +164,9 @@ export function RefundReview() {
         <p>聚焦各店铺近期前端卖货与初始盈利，每家店独立对比自身上一周期（退款复盘请在「总览」退款明细查看）。</p>
       </div>
       <div className="snapshot-heading-actions">
+        <button type="button" className="button secondary" onClick={openBriefModal}>
+          <FileSpreadsheet size={15} /><span>导出甲方简版日报</span>
+        </button>
         <button type="button" className="text-button snapshot-formula-btn" onClick={() => setShowFormula(current => !current)}>
           <Info size={14} /><span>{showFormula ? '收起口径' : '计算口径'}</span>
         </button>
@@ -310,5 +343,29 @@ export function RefundReview() {
           </article>
         })}
       </div>}
+    {briefOpen && <Modal title="导出甲方简版经营日报" onClose={() => setBriefOpen(false)}>
+      <div className="modal-body" style={{ display: 'grid', gap: 14 }}>
+        <p style={{ margin: 0, fontSize: 13, color: '#64748b', lineHeight: 1.7 }}>
+          {complete
+            ? '完整经营数据已加载，本次导出包含「经营简报 / 退款追踪 / 周月趋势 / 每日明细」及最新日规格销量明细。'
+            : '当前为轻量秒开模式：盈亏、退款追踪、周月趋势、分产品与各店回款全部完整导出，无需等待完整账本加载（仅暂不含最新日规格销量明细）。'}
+        </p>
+        <label className="field"><span>导出甲方</span>
+          <select value={briefClientId} onChange={event => { setBriefClientId(event.target.value); setBriefError('') }}>
+            <option value="">请选择甲方</option>
+            {data.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+          </select>
+        </label>
+        <div className="form-grid">
+          <label className="field"><span>开始日期（留空为全部）</span><input type="date" value={briefStart} max={briefEnd || undefined} onChange={event => { setBriefStart(event.target.value); setBriefError('') }} /></label>
+          <label className="field"><span>结束日期（留空为全部）</span><input type="date" value={briefEnd} min={briefStart || undefined} onChange={event => { setBriefEnd(event.target.value); setBriefError('') }} /></label>
+        </div>
+        {briefError && <div className="pdd-message error" style={{ margin: 0 }}>{briefError}</div>}
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="button secondary" onClick={() => setBriefOpen(false)}>取消</button>
+        <button type="button" className="button primary" disabled={!briefClientId} onClick={runBriefExport}><FileSpreadsheet size={15} />立即导出 Excel</button>
+      </div>
+    </Modal>}
   </div>
 }
