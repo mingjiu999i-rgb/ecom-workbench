@@ -140,12 +140,12 @@ test('cutoff-date reset removes <= 2026-10-31 completely while preserving >= 202
   // store-alpha retains ONLY 2026-11-01 and 2026-12-15
   assert.deepEqual(cleared.collectionRecords.filter(r => r.storeId === 'store-alpha').map(r => r.date), ['2026-11-01', '2026-12-15'])
   assert.deepEqual(cleared.profitRecords.filter(r => r.storeId === 'store-alpha').map(r => r.date), ['2026-11-01', '2026-12-15'])
-  assert.deepEqual(cleared.linkSalesOrders.filter(r => r.storeId === 'store-alpha').map(r => r.date), ['2026-11-01', '2026-12-15'])
+  assert.deepEqual(cleared.linkSalesOrders.filter(r => r.storeId === 'store-alpha').map(r => r.date).sort(), ['2026-11-01', '2026-12-15'])
   assert.deepEqual(cleared.profitBaselines.filter(r => r.storeId === 'store-alpha').map(r => r.date), ['2026-11-01', '2026-12-15'])
 
   const alphaLedger = cleared.orderAccountingLedgers.find(l => l.storeId === 'store-alpha')
   assert.deepEqual(alphaLedger.initializedDates, ['2026-11-01', '2026-12-15'])
-  assert.deepEqual(alphaLedger.orders.map(o => o.date), ['2026-11-01', '2026-12-15'])
+  assert.deepEqual(alphaLedger.orders.map(o => o.date).sort(), ['2026-11-01', '2026-12-15'])
   // Unmatched refund/fund preserved alongside Nov+ orders
   assert.ok(alphaLedger.refunds.some(r => r.id === 'unmatched-ref'))
   assert.ok(alphaLedger.funds.some(f => f.key === 'unmatched-fund'))
@@ -292,4 +292,36 @@ test('clientBriefWorkbook handles lightweight mode (complete=false) cleanly with
   const briefRows = XLSX.utils.sheet_to_json(workbook.Sheets['经营简报'], { header: 1, defval: '' }).flat().join('\n')
   assert.ok(briefRows.includes('轻量秒开模式暂不含逐单规格明细'))
   assert.deepEqual(workbook.SheetNames, ['经营简报', '退款追踪', '周月趋势', '每日经营明细'])
+})
+
+test('swap-with-tail compactRemove keeps diffWorkbenchRows changes O(2*k) instead of O(N) on 120,000-row linkSalesOrders', () => {
+  const now = '2026-12-16T02:00:00Z'
+  const account = 'owner@example.invalid'
+  const data = buildTwoMonthData()
+  // Put 2,000 August rows at the front and 118,000 Nov/Dec rows after them
+  const oldRows = Array.from({ length: 2000 }, (_, i) => ({
+    storeId: 'store-alpha', orderId: `aug-${i}`, goodsId: 'listing', name: '鲜土豆',
+    date: '2026-08-15', status: '已发货', receipt: 20, quantity: 1, supplement: false,
+  }))
+  const keptRows = Array.from({ length: 118000 }, (_, i) => ({
+    storeId: i % 2 === 0 ? 'store-alpha' : 'store-beta', orderId: `nov-${i}`, goodsId: 'listing', name: '鲜土豆',
+    date: '2026-11-15', status: '已发货', receipt: 20, quantity: 1, supplement: false,
+  }))
+  data.linkSalesOrders = [...oldRows, ...keptRows]
+
+  const beforeRows = h.encodeWorkbenchRows(data)
+  const backup = createStoreBusinessBackup(data, 'store-alpha', account, now, { throughDate: '2026-10-31' })
+  const cleared = resetStoreBusiness(data, backup, account, '甲店')
+  const afterRows = h.encodeWorkbenchRows(cleared)
+  const changes = h.diffWorkbenchRows(beforeRows, afterRows)
+
+  assert.equal(cleared.linkSalesOrders.length, 118000)
+  // Without swap-with-tail, deleting 2,000 front rows would emit ~120,000 changes (> 100,000 batch limit).
+  // With swap-with-tail, deleting 2,000 rows emits <= 4,100 changes total!
+  assert.ok(changes.length <= 4200, `Expected <= 4200 changes, got ${changes.length}`)
+  // Exact set of surviving linkSalesOrders is preserved with zero data loss
+  const keptIds = new Set(cleared.linkSalesOrders.map(r => r.orderId))
+  assert.equal(keptIds.size, 118000)
+  assert.ok(keptIds.has('nov-0') && keptIds.has('nov-117999'))
+  assert.ok(!keptIds.has('aug-0'))
 })
