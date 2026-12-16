@@ -198,7 +198,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController()
     hydrateController.current = controller
     setFullLoadError('')
-    const budget = createWorkbenchReadBudget(controller)
+    setWriteHydrationPages(0)
+    const budget = createWorkbenchReadBudget(controller, 900000)
     const operation = loadWorkbenchSnapshot(userId, { signal: controller.signal, initialize: false, profile: 'full', onProgress: progress => { budget.progress(); setWriteHydrationPages(progress.pages) } }).then(snapshot => {
       if (ownerRef.current !== userId) return false
       dataRef.current = snapshot.data
