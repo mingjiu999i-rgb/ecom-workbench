@@ -103,7 +103,9 @@ export function StoreBusinessReset() {
     setCustomThroughDate(value); setConfirmation(''); setMessage(''); setError('')
   }
 
-  const exceedsBatchLimit = (inspected.summary?.totalRows || 0) > 85000
+  // With swap-with-tail removal, deleting k rows emits at most ~2k row changes (deletes + tail moves).
+  // Keep each batch well under the 100,000-change / 8 MiB cloud atomic limit.
+  const exceedsBatchLimit = (inspected.summary?.totalRows || 0) > 45000
   const canReset = Boolean(
     store
     && activeScope !== null
@@ -185,8 +187,8 @@ export function StoreBusinessReset() {
     {store && counts && <section className="panel store-reset-scope">
       <h2>将处理：{store.name} · {scopeLabel}</h2>
       <p>已记录的订单／汇总日期：{inspected.summary?.start ? `${inspected.summary.start} 至 ${inspected.summary.end}` : '尚无可识别日期'} ｜ 本次预计清理总记录数：<strong>{totalRows.toLocaleString('zh-CN')}</strong> 条。</p>
-      {exceedsBatchLimit && <div className="store-reset-caution">本次预计清理 {totalRows.toLocaleString('zh-CN')} 条记录，接近云端单次 100,000 条原子写入上限。请先选更早的月底（例如先清 8月底 → 等「云端已同步」→ 再清 9月底 → 再清 10月底）分批清理。</div>}
-      {!exceedsBatchLimit && totalRows > 25000 && <div className="store-reset-caution">提示：本次清理量较大（{totalRows.toLocaleString('zh-CN')} 条），提交后请耐心等待左下角显示「云端已同步」再继续下一批；如网络较慢也可按月底分批清理。</div>}
+      {exceedsBatchLimit && <div className="store-reset-caution">本次预计清理 {totalRows.toLocaleString('zh-CN')} 条记录（含数组重排变更后可能超过单次云端写入上限）。请选更早的截止日期分批清理（例如使用「自定义截止日期」按半个月分批：8月15日 → 8月31日 → 9月15日 → 9月30日 → 10月15日 → 10月31日）。</div>}
+      {!exceedsBatchLimit && totalRows > 20000 && <div className="store-reset-caution">提示：本次清理量较大（{totalRows.toLocaleString('zh-CN')} 条），提交后请耐心等待左下角显示「云端已同步」再继续下一批；如网络较慢也可用「自定义截止日期」按半个月分批清理。</div>}
       <dl>{[['每日结算汇总',counts.collections],['产品利润记录',counts.profits],['订单成本快照',counts.orders],['售后记录',counts.refunds],['资金流水',counts.funds],['店铺推广费日期',counts.promotionDays],['商品 ID 订单索引',counts.linkOrders],['商品 ID 手填推广费',counts.linkPromotions]].map(([label,count]) => <div key={String(label)}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
     </section>}
     {store && activeScope !== null && <section className="panel store-reset-actions"><h2>确认清空「{store.name}」{scopeLabel}</h2><form onSubmit={event => void reset(event)}><label className="field"><span>输入完整店铺名「{store.name}」确认</span><input disabled={busy} autoComplete="off" value={confirmation} onChange={event => setConfirmation(event.target.value)} placeholder="请输入店铺全名" /></label><button className="button store-reset-danger-button" disabled={!canReset} type="submit">{busy ? '正在自动暂存…' : `清空「${store.name}」${scopeLabel}经营数据`}</button></form>{!inspected.summary?.hasData && <p>所选范围当前没有经营记录。{ready ? <Link to={`/profit-preview?store=${encodeURIComponent(store.id)}`}>前往该店重新导入报表</Link> : '同步完成后才能开始重新导入。'}</p>}</section>}
