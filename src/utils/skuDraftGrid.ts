@@ -1,14 +1,48 @@
 import type { WorkbenchData } from '../types/models'
-import { getSkuPlanningDrafts, matchDraftCost, putSkuPlanningDraft, type SkuPlanningDraft } from './skuDrafts'
+import { getSkuPlanningDrafts, matchDraftCost, putSkuPlanningDraft, type SkuDraftVariant, type SkuPlanningDraft } from './skuDrafts'
+
+export type DraftVariantEdit = {
+  id: string
+  label: string
+  mode: 'price' | 'roi'
+  price: string
+  roi: string
+}
 
 export type DraftGridRow = {
   id: string; name: string; productId: string; costId: string; cost: number | null
   priceA: string; roiA: string; priceB: string; baseUpdatedAt: string | null
+  variants?: DraftVariantEdit[]
 }
 export const draftGridColumns = ['name', 'costId', 'priceA', 'roiA', 'priceB'] as const
 export type DraftGridColumn = typeof draftGridColumns[number]
 export const blankDraftGridRow = (id: string, productId = ''): DraftGridRow => ({ id, productId, name: '', costId: '', cost: null, priceA: '', roiA: '', priceB: '', baseUpdatedAt: null })
-export const toDraftGridRow = (row: SkuPlanningDraft): DraftGridRow => ({ ...row, priceA: String(row.priceA), roiA: row.roiA == null ? '' : String(row.roiA), priceB: row.priceB == null ? '' : String(row.priceB), baseUpdatedAt: row.updatedAt })
+export const toDraftGridRow = (row: SkuPlanningDraft): DraftGridRow => {
+  const { variants, ...rest } = row
+  return {
+    ...rest,
+    priceA: String(row.priceA),
+    roiA: row.roiA == null ? '' : String(row.roiA),
+    priceB: row.priceB == null ? '' : String(row.priceB),
+    baseUpdatedAt: row.updatedAt,
+    ...(Array.isArray(variants) && variants.length
+      ? {
+        variants: variants.map(item => ({
+          id: item.id,
+          label: item.label || '',
+          mode: item.mode === 'roi' ? 'roi' : 'price',
+          price: item.price == null ? '' : String(item.price),
+          roi: item.roi == null ? '' : String(item.roi),
+        })),
+      }
+      : {}),
+  }
+}
+export function draftRowVariants(row: DraftGridRow): DraftVariantEdit[] {
+  if (Array.isArray(row.variants)) return row.variants
+  if (row.priceB.trim()) return [{ id: `${row.id}-v1`, label: '方案 1', mode: 'price', price: row.priceB, roi: '' }]
+  return []
+}
 export const draftGridNumber = (value: string) => {
   const trimmed = value.trim()
   if (!trimmed) return null
@@ -16,7 +50,7 @@ export const draftGridNumber = (value: string) => {
   if (/^[+-]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(numeric)) return Number(numeric.replace(/,/g, ''))
   return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(numeric) ? Number(numeric) : NaN
 }
-export const isBlankDraftGridRow = (row: DraftGridRow) => row.baseUpdatedAt == null && !row.name.trim() && !row.costId && !row.priceA.trim() && !row.roiA.trim() && !row.priceB.trim()
+export const isBlankDraftGridRow = (row: DraftGridRow) => row.baseUpdatedAt == null && !row.name.trim() && !row.costId && !row.priceA.trim() && !row.roiA.trim() && !row.priceB.trim() && !(row.variants?.some(v => v.price.trim() || v.roi.trim()))
 export function chooseDraftGridCost(data: WorkbenchData, row: DraftGridRow, id: string): DraftGridRow {
   const cost = data.productCosts.find(item => item.id === id && item.productId === row.productId)
   return { ...row, costId: cost?.id || '', cost: cost && Number.isFinite(cost.totalCost) && cost.totalCost >= 0 ? cost.totalCost : null }
@@ -28,6 +62,18 @@ export function draftGridError(data: WorkbenchData, row: DraftGridRow) {
   if (!(draftGridNumber(row.priceA)! > 0) || !Number.isFinite(draftGridNumber(row.priceA))) return 'A 售价须大于 0'
   if (row.roiA.trim() && (!(draftGridNumber(row.roiA)! > 0) || !Number.isFinite(draftGridNumber(row.roiA)))) return 'A ROI 须大于 0 或留空'
   if (row.priceB.trim() && (!(draftGridNumber(row.priceB)! > 0) || !Number.isFinite(draftGridNumber(row.priceB)))) return 'B 售价须大于 0 或留空'
+  if (Array.isArray(row.variants)) {
+    for (const variant of row.variants) {
+      if (variant.mode === 'price' && variant.price.trim()) {
+        const val = draftGridNumber(variant.price)
+        if (!(val! > 0) || !Number.isFinite(val)) return '衍生方案新售价须大于 0'
+      }
+      if (variant.mode === 'roi' && variant.roi.trim()) {
+        const val = draftGridNumber(variant.roi)
+        if (!(val! > 0) || !Number.isFinite(val)) return '衍生方案新投产须大于 0'
+      }
+    }
+  }
   return ''
 }
 
@@ -96,8 +142,24 @@ export function saveDraftGrid(data: WorkbenchData, rows: DraftGridRow[], updated
     const current = saved.find(item => item.id === row.id)
     if ((current?.updatedAt ?? null) !== row.baseUpdatedAt) throw new Error(`${row.name} 已被其他操作修改，请先放弃本页修改并重新核对；本次未保存任何行。`)
   }
-  return incoming.reduce((next, row) => putSkuPlanningDraft(next, {
-    id: row.id, name: row.name.trim(), productId: row.productId, costId: row.costId, cost: row.cost!,
-    priceA: draftGridNumber(row.priceA)!, roiA: draftGridNumber(row.roiA), priceB: draftGridNumber(row.priceB), updatedAt,
-  }), data)
+  return incoming.reduce((next, row) => {
+    const cleanedVariants: SkuDraftVariant[] = Array.isArray(row.variants)
+      ? row.variants
+        .map(v => ({
+          id: v.id,
+          ...(v.label.trim() ? { label: v.label.trim() } : {}),
+          mode: v.mode,
+          price: v.mode === 'price' ? draftGridNumber(v.price) : null,
+          roi: v.mode === 'roi' ? draftGridNumber(v.roi) : null,
+        }))
+        .filter(v => (v.mode === 'price' ? v.price != null : v.roi != null))
+      : []
+    const firstPriceVariant = cleanedVariants.find(v => v.mode === 'price' && v.price != null)?.price ?? null
+    const priceB = Array.isArray(row.variants) ? firstPriceVariant : draftGridNumber(row.priceB)
+    return putSkuPlanningDraft(next, {
+      id: row.id, name: row.name.trim(), productId: row.productId, costId: row.costId, cost: row.cost!,
+      priceA: draftGridNumber(row.priceA)!, roiA: draftGridNumber(row.roiA), priceB, updatedAt,
+      ...(cleanedVariants.length ? { variants: cleanedVariants } : {}),
+    })
+  }, data)
 }
