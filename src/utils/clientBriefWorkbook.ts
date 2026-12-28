@@ -2,6 +2,11 @@ import * as XLSX from 'xlsx-js-style'
 import type { CollectionRecord, ProfitRecord, Store, WorkbenchData } from '../types/models'
 import { normalizeCollectionRefunds } from './collectionRefunds'
 import { overviewDay, summarizeOverviewRefundTotals } from './overviewRefundActivity'
+import {
+  filterStoreFulfillmentDeductions,
+  formatFulfillmentCategorySummary,
+  summarizeFulfillmentTotals,
+} from './storeFulfillmentDeductions'
 import { refundOrderDayChanges } from './overviewRefundDisplay'
 import type { SettlementExportOptions } from './settlementWorkbook'
 import { summarizeSpecSales } from './specSales'
@@ -718,6 +723,7 @@ export function buildClientBriefWorkbook(
 
   // Section 4 (or 3): 最新日各规格销量明细
   r1 = writeSecTitle(ws1, merges1, rh1, r1, `${cnNo(nextSecNo)}、${latestDayPrefix}（${shortDate(lastDate)}）各规格销量明细（跨店合计，按销量降序）`, MAX_C1)
+  nextSecNo += 1
   const specHdr: Array<[string, number, number, 'left' | 'right']> = [
     ['规格编码', 0, 1, 'left'],
     ['售卖规格', 2, 4, 'left'],
@@ -778,6 +784,88 @@ export function buildClientBriefWorkbook(
 
   rh1[r1] = { hpt: 12 }
   r1 += 1
+
+  // Optional Section: 店铺履约扣款（无单号：延迟发货 / 虚假发货 / 缺货，独立列示）
+  const fulfillmentRows = filterStoreFulfillmentDeductions(data, {
+    storeIds,
+    startDate: options.startDate || undefined,
+    endDate: options.endDate || undefined,
+  })
+  const fulfillmentTotals = summarizeFulfillmentTotals(fulfillmentRows)
+  const hasFulfillmentDeductions = fulfillmentRows.length > 0 && Math.abs(fulfillmentTotals.netDeduction) > 0.0001
+  if (hasFulfillmentDeductions) {
+    const fulfillmentSummaryText = formatFulfillmentCategorySummary(fulfillmentRows)
+    const adjustedNetProfit = round(overallPeriods.total.profit - fulfillmentTotals.netDeduction)
+    const adjustedMargin = overallPeriods.total.sales > 0 ? adjustedNetProfit / overallPeriods.total.sales : 0
+    r1 = writeSecTitle(ws1, merges1, rh1, r1, `${cnNo(nextSecNo)}、店铺履约扣款（无单号独立列示：延迟发货 / 虚假发货 / 缺货）`, MAX_C1)
+    nextSecNo += 1
+    const fHdr: Array<[string, number, number, 'left' | 'right']> = [
+      ['项目', 0, 1, 'left'],
+      ['笔数 / 利润率', 2, 2, 'right'],
+      ['金额（元）', 3, 3, 'right'],
+      ['分类拆分与说明', 4, 7, 'left'],
+    ]
+    fHdr.forEach(([title, c1, c2, align]) => {
+      for (let c = c1; c <= c2; c++) {
+        setCell(ws1, r1, c, c === c1 ? title : '', {
+          font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: C.white } },
+          fill: { patternType: 'solid', fgColor: { rgb: C.slate } },
+          alignment: { vertical: 'center', horizontal: align },
+          border,
+        })
+      }
+      if (c2 > c1) merges1.push({ s: { r: r1, c: c1 }, e: { r: r1, c: c2 } })
+    })
+    rh1[r1] = { hpt: 25 }
+    r1 += 1
+
+    // Row 1: 店铺履约扣款合计
+    rh1[r1] = { hpt: 26 }
+    setCell(ws1, r1, 0, '店铺履约扣款合计', { font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: C.red } }, fill: { patternType: 'solid', fgColor: { rgb: C.refundCardBg } }, border })
+    setCell(ws1, r1, 1, '', { fill: { patternType: 'solid', fgColor: { rgb: C.refundCardBg } }, border })
+    merges1.push({ s: { r: r1, c: 0 }, e: { r: r1, c: 1 } })
+    setCell(ws1, r1, 2, `${fulfillmentTotals.count} 笔`, { font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: C.red } }, fill: { patternType: 'solid', fgColor: { rgb: C.refundCardBg } }, alignment: { vertical: 'center', horizontal: 'right' }, border })
+    setCell(ws1, r1, 3, -fulfillmentTotals.netDeduction, { font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: C.red } }, fill: { patternType: 'solid', fgColor: { rgb: C.refundCardBg } }, border }, moneyFmt)
+    for (let c = 4; c <= 7; c++) {
+      setCell(ws1, r1, c, c === 4 ? (fulfillmentSummaryText || '无商户订单号的店铺履约扣款') : '', {
+        font: { name: 'Microsoft YaHei', sz: 9.5, color: { rgb: C.secondary } },
+        fill: { patternType: 'solid', fgColor: { rgb: C.refundCardBg } },
+        alignment: { vertical: 'center', horizontal: 'left' },
+        border,
+      })
+    }
+    merges1.push({ s: { r: r1, c: 4 }, e: { r: r1, c: 7 } })
+    r1 += 1
+
+    // Row 2: 扣减履约扣款后参考净盈亏
+    const adjBg = adjustedNetProfit >= 0 ? C.profitBgPos : C.profitBgNeg
+    const adjColor = adjustedNetProfit >= 0 ? C.green : C.red
+    rh1[r1] = { hpt: 27 }
+    setCell(ws1, r1, 0, '扣减履约扣款后参考净盈亏', { font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: C.navy } }, fill: { patternType: 'solid', fgColor: { rgb: adjBg } }, border })
+    setCell(ws1, r1, 1, '', { fill: { patternType: 'solid', fgColor: { rgb: adjBg } }, border })
+    merges1.push({ s: { r: r1, c: 0 }, e: { r: r1, c: 1 } })
+    setCell(ws1, r1, 2, adjustedMargin, { font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: adjColor } }, fill: { patternType: 'solid', fgColor: { rgb: adjBg } }, border }, pctFmt)
+    setCell(ws1, r1, 3, adjustedNetProfit, { font: { name: 'Microsoft YaHei', sz: 10.5, bold: true, color: { rgb: adjColor } }, fill: { patternType: 'solid', fgColor: { rgb: adjBg } }, border }, moneyFmt)
+    for (let c = 4; c <= 7; c++) {
+      setCell(
+        ws1,
+        r1,
+        c,
+        c === 4 ? `＝ 全期实际盈亏（${fmtMoney(overallPeriods.total.profit)}） − 店铺履约扣款（${fmtMoney(fulfillmentTotals.netDeduction)}）；独立列示，不影响上方单品与运营利润率` : '',
+        {
+          font: { name: 'Microsoft YaHei', sz: 9.5, color: { rgb: C.secondary } },
+          fill: { patternType: 'solid', fgColor: { rgb: adjBg } },
+          alignment: { vertical: 'center', horizontal: 'left' },
+          border,
+        },
+      )
+    }
+    merges1.push({ s: { r: r1, c: 4 }, e: { r: r1, c: 7 } })
+    r1 += 1
+
+    rh1[r1] = { hpt: 12 }
+    r1 += 1
+  }
 
   // 3 plain-Chinese notes (ZERO mention of 退款资金待核对)
   const rateDesc = productGroups.length === 1

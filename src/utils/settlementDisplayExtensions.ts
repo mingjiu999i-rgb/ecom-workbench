@@ -1,6 +1,12 @@
 import * as XLSX from 'xlsx-js-style'
 import type { ProfitRecord, Store, WorkbenchData } from '../types/models'
 import { overviewDay, summarizeOverviewRefundTotals } from './overviewRefundActivity'
+import {
+  filterStoreFulfillmentDeductions,
+  formatFulfillmentCategorySummary,
+  summarizeFulfillmentByStore,
+  summarizeFulfillmentTotals,
+} from './storeFulfillmentDeductions'
 
 const colorfulId = 'product-e5910c4f-73e5-4304-aa32-53df57597b74'
 const freshId = 'product-0c800d64-ca10-49eb-82ed-97f086be95f0'
@@ -204,8 +210,136 @@ export function appendProductPreviewRefundRate(workbook: XLSX.WorkBook) {
   workbook.Sheets['产品预览'] = rebuilt
 }
 
+export function appendStoreFulfillmentDeductionsDisplay(workbook: XLSX.WorkBook, data: WorkbenchData, stores: Store[]) {
+  const sheet = workbook.Sheets['总览']
+  if (!sheet || !sheet['!ref']) return
+  const rangeMatch = String(sheet.A3?.v || '').match(/^(\d{4}-\d{2}-\d{2})\s*至\s*(\d{4}-\d{2}-\d{2})/)
+  const startDate = rangeMatch?.[1] || ''
+  const endDate = rangeMatch?.[2] || ''
+  const rows = filterStoreFulfillmentDeductions(data, {
+    storeIds: new Set(stores.map(store => store.id)),
+    startDate,
+    endDate,
+  })
+  if (!rows.length) return
+
+  const totals = summarizeFulfillmentTotals(rows)
+  const byStore = summarizeFulfillmentByStore(rows)
+  const range = XLSX.utils.decode_range(sheet['!ref'])
+  const col = range.e.c + 1
+  const lastRow = range.e.r
+
+  const set = (row: number, value: string | number, template: XLSX.CellObject) => {
+    sheet[address(row, col)] = {
+      ...copy(template),
+      t: typeof value === 'number' ? 'n' : 's',
+      v: value,
+      s: {
+        ...(template?.s || {}),
+        ...(typeof value === 'number' ? { numFmt: '#,##0.00;[Red]-#,##0.00' } : {}),
+      },
+    }
+  }
+
+  set(4, '店铺履约扣款\n（延迟/虚假/缺货）', sheet[address(4, col - 1)] || sheet.M5)
+  stores.forEach((store, index) => {
+    const val = byStore.get(store.id)?.netDeduction ?? 0
+    set(index + 5, val, sheet[address(index + 5, col - 1)] || sheet[address(index + 5, 12)])
+  })
+  set(stores.length + 5, totals.netDeduction, sheet[address(stores.length + 5, col - 1)] || sheet[address(stores.length + 5, 12)])
+
+  for (let row = 0; row <= lastRow; row += 1) {
+    const key = address(row, col)
+    const cell = sheet[key] || (sheet[key] = { t: 's', v: '' })
+    cell.s = { ...(cell.s || {}), fill: cell.s?.fill || white }
+  }
+
+  const note = '店铺履约扣款为无商户订单号的延迟发货、虚假发货、缺货等扣款（按发生日期归集），独立列示且不计入原订单盈亏，逐笔明细见「店铺履约扣款」工作表。'
+  const noteRow = Array.from({ length: lastRow + 1 }, (_, row) => row).find(row => sheet[address(row, 0)]?.v === '说明')
+  const noteCell = noteRow == null ? undefined : sheet[address(noteRow, 1)]
+  if (noteCell) noteCell.v = `${noteCell.v || ''} ${note}`
+  sheet['!merges'] = (sheet['!merges'] || []).map(merge =>
+    merge.e.c >= col - 1 && (merge.s.c === 0 || merge.s.r === noteRow) ? { ...merge, e: { ...merge.e, c: col } } : merge,
+  )
+  sheet['!cols'] = [...(sheet['!cols'] || [])]
+  sheet['!cols'][col] = { wch: 20 }
+  range.e.c = col
+  sheet['!ref'] = XLSX.utils.encode_range(range)
+  if (noteRow != null && sheet['!rows']?.[noteRow]) sheet['!rows'][noteRow] = { hpt: 78 }
+
+  const storeNames = new Map(stores.map(store => [store.id, store.name]))
+  const categorySummary = formatFulfillmentCategorySummary(rows)
+  const detailRows: Array<Array<string | number>> = [
+    ['店铺履约扣款明细（无单号：延迟发货 / 虚假发货 / 缺货）'],
+    [`${startDate && endDate ? `${startDate} 至 ${endDate}` : '全部日期'}｜共 ${totals.count} 笔，净扣款 ¥${totals.netDeduction.toFixed(2)}${categorySummary ? `（${categorySummary}）` : ''}｜按发生日期独立归集，不计入原订单与单品盈亏`],
+    [],
+    ['店铺', '发生日期', '发生时间', '业务代码', '扣款分类', '账务类型', '扣款金额', '补回金额', '净扣款'],
+    ['合计', `${totals.count} 笔`, '', '', categorySummary || '无单号履约扣款', '', totals.deduction, totals.reimbursement, totals.netDeduction],
+    ...rows.map(item => {
+      const ded = item.expense < 0 ? Math.abs(item.expense) : 0
+      const reimb = item.income > 0 ? item.income : 0
+      return [
+        storeNames.get(item.storeId) || item.storeId,
+        item.date,
+        item.occurredAt,
+        item.businessCode || '未识别',
+        item.businessName,
+        item.accountType || '扣款',
+        ded,
+        reimb,
+        round(ded - reimb),
+      ]
+    }),
+  ]
+  const detailSheet = XLSX.utils.aoa_to_sheet(detailRows)
+  detailSheet['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
+  ]
+  detailSheet['!cols'] = [
+    { wch: 22 }, { wch: 13 }, { wch: 20 }, { wch: 12 }, { wch: 20 }, { wch: 11 }, { wch: 14 }, { wch: 14 }, { wch: 14 },
+  ]
+  detailSheet['!rows'] = detailRows.map((_, idx) => ({ hpt: idx === 0 ? 26 : idx === 1 ? 34 : 22 }))
+  detailSheet['!sheetViews'] = [{ showGridLines: false }]
+  const borderThin = { style: 'thin' as const, color: { rgb: 'D6DCE5' } }
+  const detailBorder = { top: borderThin, bottom: borderThin, left: borderThin, right: borderThin }
+  const detailRange = XLSX.utils.decode_range(detailSheet['!ref']!)
+  for (let r = 0; r <= detailRange.e.r; r += 1) {
+    for (let c = 0; c <= 8; c += 1) {
+      const cellRef = address(r, c)
+      const cell = detailSheet[cellRef] || (detailSheet[cellRef] = { t: 's', v: '' })
+      if (r === 0) {
+        cell.s = { font: { name: 'Microsoft YaHei', sz: 14, bold: true, color: { rgb: '1F2937' } }, fill: white, alignment: { vertical: 'center' } }
+      } else if (r === 1) {
+        cell.s = { font: { name: 'Microsoft YaHei', sz: 9.5, italic: true, color: { rgb: '5A6577' } }, fill: white, alignment: { vertical: 'center', wrapText: true } }
+      } else if (r === 3) {
+        cell.s = { font: { name: 'Microsoft YaHei', sz: 10, bold: true, color: { rgb: 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: '1F3A5F' } }, alignment: { horizontal: 'center', vertical: 'center' }, border: detailBorder }
+      } else if (r >= 4) {
+        const isTotal = r === 4
+        const isMoney = c >= 6
+        cell.s = {
+          font: { name: 'Microsoft YaHei', sz: 10, bold: isTotal, color: { rgb: c === 8 && typeof cell.v === 'number' && cell.v > 0 ? 'B91C1C' : '1F2937' } },
+          fill: isTotal ? { patternType: 'solid', fgColor: { rgb: 'EBF3FA' } } : white,
+          alignment: { horizontal: isMoney ? 'right' : 'left', vertical: 'center' },
+          border: detailBorder,
+          ...(isMoney ? { numFmt: '#,##0.00;[Red]-#,##0.00' } : {}),
+        }
+      } else {
+        cell.s = { fill: white }
+      }
+    }
+  }
+  const sheetName = '店铺履约扣款'
+  if (workbook.Sheets[sheetName]) {
+    workbook.Sheets[sheetName] = detailSheet
+  } else {
+    XLSX.utils.book_append_sheet(workbook, detailSheet, sheetName)
+  }
+}
+
 export function appendSettlementDisplayExtensions(workbook: XLSX.WorkBook, data: WorkbenchData, stores: Store[], profits: ProfitRecord[], now?: string) {
   mergeFreshPotatoPreview(workbook, data, stores, profits)
   appendProductPreviewRefundRate(workbook)
   appendTodayRefundColumn(workbook, data, stores, now)
+  appendStoreFulfillmentDeductionsDisplay(workbook, data, stores)
 }

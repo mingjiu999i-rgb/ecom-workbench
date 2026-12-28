@@ -1,17 +1,22 @@
 import type { WorkbenchData } from '../types/models'
 import { getOverviewRefundActivity, observeOverviewRefunds, overviewDay, type OverviewRefundActivity } from './overviewRefundActivity'
+import { getStoreFulfillmentDeductionState, type StoreFulfillmentDeduction, type StoreFulfillmentDeductionState } from './storeFulfillmentDeductions'
 import type { LinkSalesOrder, LinkPromotion } from './linkSales'
 import { sameStoredDocument } from './workbenchRecovery'
 
 type BusinessData = WorkbenchData & {
   linkSalesOrders?: LinkSalesOrder[]; linkSalesPromotions?: LinkPromotion[]; overviewRefundActivity?: OverviewRefundActivity
+  storeFulfillmentDeductions?: StoreFulfillmentDeductionState
 }
 const fields = ['collectionRecords', 'profitRecords', 'orderAccountingLedgers', 'linkSalesOrders', 'linkSalesPromotions', 'profitBaselines'] as const
 type BusinessField = typeof fields[number]
-type Scope = Pick<BusinessData, BusinessField> & { overview?: {
-  balances: OverviewRefundActivity['balances']; changes: OverviewRefundActivity['changes']
-  openingDate: string | null; openingBalances: OverviewRefundActivity['balances']
-} }
+type Scope = Pick<BusinessData, BusinessField> & {
+  overview?: {
+    balances: OverviewRefundActivity['balances']; changes: OverviewRefundActivity['changes']
+    openingDate: string | null; openingBalances: OverviewRefundActivity['balances']
+  }
+  fulfillmentDeductions?: StoreFulfillmentDeduction[]
+}
 export type StoreResetScope = string | { throughDate: string } | undefined
 export type StoreBusinessBackup = {
   kind: 'ecom-store-business-backup'; version: 1; createdAt: string; account: string
@@ -97,10 +102,15 @@ function scopeFor(data: WorkbenchData, storeId: string, spec?: StoreResetScope):
       openingBalances: (state.dayOpening?.balances || []).filter(row => row.storeId === storeId && matchDate(row.orderDate, normalized)),
     }
   }
+  if (extended.storeFulfillmentDeductions !== undefined) {
+    const state = getStoreFulfillmentDeductionState(data)
+    if (!state) throw new Error('店铺履约扣款记录版本无法识别，已阻止清理。')
+    scope.fulfillmentDeductions = state.records.filter(row => row.storeId === storeId && matchDate(row.date, normalized))
+  }
   return scope
 }
 function datesInScope(scope: Scope) {
-  return [...new Set([...scope.collectionRecords.map(row => row.date), ...scope.profitRecords.map(row => row.date), ...(scope.orderAccountingLedgers || []).flatMap(row => [...row.initializedDates, ...row.orders.map(order => order.date), ...row.promotions.map(promotion => promotion.date)]), ...(scope.linkSalesOrders || []).flatMap(row => row.date ? [row.date] : []), ...(scope.linkSalesPromotions || []).map(row => row.date), ...(scope.profitBaselines || []).map(row => row.date), ...(scope.overview?.balances || []).map(row => row.orderDate), ...(scope.overview?.changes || []).map(row => row.orderDate), ...(scope.overview?.openingBalances || []).map(row => row.orderDate)])].filter(date).sort()
+  return [...new Set([...scope.collectionRecords.map(row => row.date), ...scope.profitRecords.map(row => row.date), ...(scope.orderAccountingLedgers || []).flatMap(row => [...row.initializedDates, ...row.orders.map(order => order.date), ...row.promotions.map(promotion => promotion.date)]), ...(scope.linkSalesOrders || []).flatMap(row => row.date ? [row.date] : []), ...(scope.linkSalesPromotions || []).map(row => row.date), ...(scope.profitBaselines || []).map(row => row.date), ...(scope.overview?.balances || []).map(row => row.orderDate), ...(scope.overview?.changes || []).map(row => row.orderDate), ...(scope.overview?.openingBalances || []).map(row => row.orderDate), ...(scope.fulfillmentDeductions || []).map(row => row.date)])].filter(date).sort()
 }
 export function storeBusinessSummary(data: WorkbenchData, storeId: string, spec?: StoreResetScope) {
   const scope = scopeFor(data, storeId, spec)
@@ -112,8 +122,9 @@ export function storeBusinessSummary(data: WorkbenchData, storeId: string, spec?
     promotionDays: ledgers.reduce((n, row) => n + row.promotions.length, 0), linkOrders: scope.linkSalesOrders?.length || 0, linkPromotions: scope.linkSalesPromotions?.length || 0,
     observations: (scope.overview?.balances.length || 0) + (scope.overview?.changes.length || 0) + (scope.overview?.openingBalances.length || 0),
     profitBaselines: scope.profitBaselines?.length || 0,
+    fulfillmentDeductions: scope.fulfillmentDeductions?.length || 0,
   }
-  const totalRows = counts.collections + counts.profits + counts.orders + counts.refunds + counts.funds + counts.promotionDays + counts.linkOrders + counts.linkPromotions + counts.profitBaselines
+  const totalRows = counts.collections + counts.profits + counts.orders + counts.refunds + counts.funds + counts.promotionDays + counts.linkOrders + counts.linkPromotions + counts.profitBaselines + counts.fulfillmentDeductions
   return { counts, totalRows, start: dates[0] || null, end: dates.at(-1) || null, hasData: Object.values(counts).some(value => value > 0) }
 }
 export function storeBusinessDates(data: WorkbenchData, storeId: string) {
@@ -153,11 +164,12 @@ export function validateStoreBusinessBackup(value: unknown): asserts value is St
     const balance = (row: Record<string, unknown>) => owned(row) && date(row.orderDate) && numeric(row, ['amount'], true)
     if (!object(overview) || !array(overview.balances, balance) || !array(overview.openingBalances, balance) || (overview.openingDate !== null && !date(overview.openingDate)) || !array(overview.changes, row => owned(row) && strings(row, ['id','observedAt']) && date(row.date) && date(row.orderDate) && numeric(row, ['before','after','amount']))) fail()
   }
+  if (scope.fulfillmentDeductions !== undefined && !array(scope.fulfillmentDeductions, row => owned(row) && strings(row, ['key','date','occurredAt','businessCode','businessName','accountType']) && date(row.date) && numeric(row, ['income','expense']))) fail()
   const spec = backupScope(value as Pick<StoreBusinessBackup, 'targetDate' | 'throughDate'>)
   const normalized = normalizeScope(spec)
   if (normalized.kind !== 'all') {
     const selectedScope = scope as Scope
-    const datedRowsMatch = [selectedScope.collectionRecords, selectedScope.profitRecords, selectedScope.linkSalesOrders || [], selectedScope.linkSalesPromotions || [], selectedScope.profitBaselines || []].every(rows => rows.every(row => matchDate(row.date, normalized)))
+    const datedRowsMatch = [selectedScope.collectionRecords, selectedScope.profitRecords, selectedScope.linkSalesOrders || [], selectedScope.linkSalesPromotions || [], selectedScope.profitBaselines || [], selectedScope.fulfillmentDeductions || []].every(rows => rows.every(row => matchDate(row.date, normalized)))
     const ledgersMatch = (selectedScope.orderAccountingLedgers || []).length <= 1 && (selectedScope.orderAccountingLedgers || []).every(ledger => {
       const ids = new Set(ledger.orders.map(order => order.id))
       return ledger.initializedDates.every(day => matchDate(day, normalized)) && ledger.orders.every(row => matchDate(row.date, normalized)) && ledger.promotions.every(row => matchDate(row.date, normalized)) && ledger.refunds.every(row => ids.has(row.orderId)) && ledger.funds.every(row => ids.has(row.orderId))
@@ -202,6 +214,8 @@ export function resetStoreBusiness(data: WorkbenchData, backup: StoreBusinessBac
     }).filter(ledger => ledger.storeId !== id || ledger.initializedDates.length + ledger.orders.length + ledger.refunds.length + ledger.funds.length + ledger.promotions.length > 0)
     const state = getOverviewRefundActivity(data)
     if (state) next.overviewRefundActivity = { ...state, balances: state.balances.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)), changes: state.changes.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)), ...(state.dayOpening ? { dayOpening: { ...state.dayOpening, balances: state.dayOpening.balances.filter(row => row.storeId !== id || !matchDate(row.orderDate, normalized)) } } : {}) }
+    const fulfillmentState = getStoreFulfillmentDeductionState(data)
+    if (fulfillmentState) next.storeFulfillmentDeductions = { version: 1, records: fulfillmentState.records.filter(row => row.storeId !== id || !matchDate(row.date, normalized)) }
     return next
   }
   for (const key of fields) {
@@ -212,6 +226,8 @@ export function resetStoreBusiness(data: WorkbenchData, backup: StoreBusinessBac
   }
   const state = getOverviewRefundActivity(data)
   if (state) next.overviewRefundActivity = { ...state, balances: state.balances.filter(row => row.storeId !== id), changes: state.changes.filter(row => row.storeId !== id), ...(state.dayOpening ? { dayOpening: { ...state.dayOpening, balances: state.dayOpening.balances.filter(row => row.storeId !== id) } } : {}) }
+  const fulfillmentState = getStoreFulfillmentDeductionState(data)
+  if (fulfillmentState) next.storeFulfillmentDeductions = { version: 1, records: fulfillmentState.records.filter(row => row.storeId !== id) }
   return next
 }
 export function restoreStoreBusiness(data: WorkbenchData, backup: StoreBusinessBackup, account: string, confirmation: string, now: string): WorkbenchData {
@@ -245,6 +261,10 @@ export function restoreStoreBusiness(data: WorkbenchData, backup: StoreBusinessB
     // balances so restoring a backup cannot masquerade as new refunds.
     const opening = state?.dayOpening?.date === today ? state.dayOpening : { date: today, observedAt: now, partial: true, balances: state?.balances || observed.balances.filter(row => row.storeId !== id) }
     next.overviewRefundActivity = { ...state, version: 1, initializedAt: state?.initializedAt || now, balances: [...(state?.balances || observed.balances.filter(row => row.storeId !== id)), ...balances].sort((a, b) => JSON.stringify([a.storeId, a.orderDate]).localeCompare(JSON.stringify([b.storeId, b.orderDate]))), changes: [...(state?.changes || []), ...(saved?.changes || [])], dayOpening: { ...opening, balances: [...opening.balances, ...(saved?.openingDate === today ? saved.openingBalances : balances)] } }
+  }
+  if (backup.scope.fulfillmentDeductions !== undefined) {
+    const existing = getStoreFulfillmentDeductionState(data)?.records || []
+    next.storeFulfillmentDeductions = { version: 1, records: [...existing, ...backup.scope.fulfillmentDeductions] }
   }
   return next
 }
