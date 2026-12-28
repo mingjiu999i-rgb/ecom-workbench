@@ -63,4 +63,5 @@ export interface WorkbenchData {
   profitRecords: ProfitRecord[]; collectionRecords: CollectionRecord[]
   orderAccountingLedgers?: OrderAccountingLedger[]
   profitBaselines?: import('../utils/profitBaselines').ProfitBaseline[]
+  storeFulfillmentDeductions?: import('../utils/storeFulfillmentDeductions').StoreFulfillmentDeductionState
 }
